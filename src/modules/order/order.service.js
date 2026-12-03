@@ -221,7 +221,7 @@ async function _cancelOrder(orderId, reason, updatedBy, userId = null) {
       const refundPending = await Payment.findOneAndUpdate(
         { _id: payment._id, status: 'completed' },
         { $set: { refundStatus: 'pending' } },
-        { session, new: true },
+        { session, returnDocument: 'after' },
       );
       if (!refundPending) throw new AppError('Payment changed while cancelling order.', StatusCodes.CONFLICT);
       paymentStatus = 'paid';
@@ -229,7 +229,7 @@ async function _cancelOrder(orderId, reason, updatedBy, userId = null) {
       const cancelledPayment = await Payment.findOneAndUpdate(
         { _id: payment._id, status: payment.status },
         { $set: { status: 'cancelled' } },
-        { session, new: true },
+        { session, returnDocument: 'after' },
       );
       if (!cancelledPayment) throw new AppError('Payment changed while cancelling order.', StatusCodes.CONFLICT);
       paymentStatus = payment.status === 'failed' ? 'failed' : 'pending';
@@ -243,7 +243,7 @@ async function _cancelOrder(orderId, reason, updatedBy, userId = null) {
         $set: { orderStatus: 'cancelled', cancelReason: reason, paymentStatus },
         $push: { statusHistory: { status: 'cancelled', note: reason, updatedBy, updatedAt: new Date() } },
       },
-      { session, new: true, runValidators: true },
+      { session, returnDocument: 'after', runValidators: true },
     );
     if (!cancelledOrder) throw new AppError('Order status changed; refresh and try again.', StatusCodes.CONFLICT);
 
@@ -313,14 +313,14 @@ async function updateOrderStatus(orderId, status, note, adminId) {
       await Payment.findOneAndUpdate(
         { order: orderId, status: 'pending' },
         { $set: { status: 'completed', paidAt: now } },
-        { session, new: true },
+        { session, returnDocument: 'after' },
       );
     }
 
     const updatedOrder = await Order.findOneAndUpdate(
       { _id: orderId, orderStatus: currentOrder.orderStatus },
       { $set: set, $push: { statusHistory: { status, note: note || '', updatedBy: adminId, updatedAt: now } } },
-      { session, new: true, runValidators: true },
+      { session, returnDocument: 'after', runValidators: true },
     );
     if (!updatedOrder) throw new AppError('Order status changed; refresh and try again.', StatusCodes.CONFLICT);
     await session.commitTransaction();
@@ -334,11 +334,20 @@ async function updateOrderStatus(orderId, status, note, adminId) {
   }
 }
 
+async function getAdminOrderById(orderId) {
+  const order = await Order.findById(orderId)
+    .populate('user', 'name email phone')
+    .lean();
+  if (!order) throw new AppError('Order not found', StatusCodes.NOT_FOUND);
+  return order;
+}
+
 async function generateInvoice(orderId) {
   const order = await Order.findById(orderId).populate('user', 'name email phone').lean();
   if (!order) throw new AppError('Order not found', StatusCodes.NOT_FOUND);
 
   // Lazy-load to avoid a circular dependency.
+  const Settings = require('../admin/settings.model');
   const settings = await Settings.getSettings();
 
   return {
@@ -389,4 +398,14 @@ async function trackOrder(orderNumber, phone, email) {
   };
 }
 
-module.exports = { checkout, getOrders, getOrderById, cancelOrder, getAdminOrders, updateOrderStatus, generateInvoice, trackOrder };
+module.exports = {
+  checkout,
+  getOrders,
+  getOrderById,
+  cancelOrder,
+  getAdminOrders,
+  getAdminOrderById,
+  updateOrderStatus,
+  generateInvoice,
+  trackOrder,
+};

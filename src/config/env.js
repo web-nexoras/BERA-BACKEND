@@ -1,11 +1,12 @@
 'use strict';
 
 const path = require('path');
+const { z } = require('zod');
+
 require('dotenv').config({ path: path.resolve(process.cwd(), '.env') });
 
-// Support the variable names used by the previous backend while keeping
-// the canonical names in this application.
-const aliases = {
+// Map legacy variable names from earlier deployments to canonical names.
+const LEGACY_ALIASES = {
   MONGODB_URI: ['DB_URL'],
   APP_URL: ['BASE_URL'],
   FRONTEND_URL: ['CLIENT_URL'],
@@ -21,48 +22,61 @@ const aliases = {
   SSLCOMMERZ_FAIL_URL: ['SSL_FAIL_URL'],
   SSLCOMMERZ_CANCEL_URL: ['SSL_CANCEL_URL'],
   ADMIN_DEFAULT_EMAIL: ['NOTIFY_EMAIL'],
+  EMAIL_PROVIDER: ['MAIL_PROVIDER'],
+  EMAIL_FROM: ['MAIL_FROM_ADDRESS', 'SENDER_EMAIL'],
+  BREVO_API_KEY: ['BREVO_KEY', 'SENDINBLUE_API_KEY'],
 };
 
-for (const [canonical, legacyNames] of Object.entries(aliases)) {
+for (const [canonical, legacyNames] of Object.entries(LEGACY_ALIASES)) {
   if (!process.env[canonical]) {
-    const legacyName = legacyNames.find((name) => process.env[name]);
-    if (legacyName) process.env[canonical] = process.env[legacyName];
+    const matched = legacyNames.find((name) => process.env[name]);
+    if (matched) process.env[canonical] = process.env[matched];
   }
 }
 
-for (const name of ['APP_URL', 'FRONTEND_URL', 'SSLCOMMERZ_SUCCESS_URL', 'SSLCOMMERZ_FAIL_URL', 'SSLCOMMERZ_CANCEL_URL', 'SSLCOMMERZ_IPN_URL']) {
+const URL_ENV_VARS = [
+  'APP_URL',
+  'FRONTEND_URL',
+  'SSLCOMMERZ_SUCCESS_URL',
+  'SSLCOMMERZ_FAIL_URL',
+  'SSLCOMMERZ_CANCEL_URL',
+  'SSLCOMMERZ_IPN_URL',
+];
+
+for (const name of URL_ENV_VARS) {
   const value = process.env[name];
   if (value && !/^https?:\/\//i.test(value)) {
     process.env[name] = `http://${value}`;
   }
 }
 
-const { z } = require('zod');
+// Treat blank values in `.env` (e.g. `EMAIL_FROM=`) as unset (`undefined`).
+const emptyToUndefined = (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value);
+const optionalEmail = (message) => z.preprocess(emptyToUndefined, z.string().email(message).optional());
+const optionalUrl = () => z.preprocess(emptyToUndefined, z.string().url().optional().default(''));
+const optionalString = (defaultVal = '') => z.preprocess(emptyToUndefined, z.string().optional().default(defaultVal));
+const booleanFlag = (defaultVal = false) =>
+  z.string().default(String(defaultVal)).transform((v) => v.toLowerCase() === 'true');
 
 const envSchema = z.object({
-  NODE_ENV: z
-    .enum(['development', 'test', 'production'])
-    .default('development'),
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(5000),
   TRUST_PROXY: z.coerce.number().int().nonnegative().default(1),
   APP_URL: z.string().url().default('http://localhost:5000'),
   FRONTEND_URL: z.string().url().default('http://localhost:3000'),
+  CORS_ORIGINS: z.string().default('http://localhost:3000'),
 
   MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
 
-  JWT_ACCESS_SECRET: z
-    .string()
-    .min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
-  JWT_REFRESH_SECRET: z
-    .string()
-    .min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
+  JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
+  JWT_REFRESH_SECRET: z.string().min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
 
   REDIS_HOST: z.string().default('127.0.0.1'),
   REDIS_PORT: z.coerce.number().int().positive().default(6379),
-  REDIS_PASSWORD: z.string().optional().default(''),
-  REDIS_URL: z.string().optional().default(''),
+  REDIS_PASSWORD: optionalString(''),
+  REDIS_URL: optionalString(''),
   REDIS_CACHE_TTL_PRODUCTS: z.coerce.number().int().positive().default(300),
   REDIS_CACHE_TTL_CATEGORIES: z.coerce.number().int().positive().default(600),
   REDIS_CACHE_TTL_FEATURED: z.coerce.number().int().positive().default(300),
@@ -72,48 +86,40 @@ const envSchema = z.object({
   CLOUDINARY_API_KEY: z.string().min(1, 'CLOUDINARY_API_KEY is required'),
   CLOUDINARY_API_SECRET: z.string().min(1, 'CLOUDINARY_API_SECRET is required'),
 
+  // "auto" uses Brevo when BREVO_API_KEY is set, otherwise SMTP.
+  EMAIL_PROVIDER: z.enum(['auto', 'smtp', 'brevo']).default('auto'),
+  EMAIL_FROM: optionalEmail('EMAIL_FROM must be a valid email address'),
+  BREVO_API_KEY: optionalString(''),
   SMTP_HOST: z.string().default('smtp.gmail.com'),
   SMTP_PORT: z.coerce.number().int().positive().default(587),
-  SMTP_USER: z.string().email('SMTP_USER must be a valid Gmail address'),
-  SMTP_PASS: z.string().min(1, 'SMTP_PASS (Google App Password) is required'),
-  NOTIFY_EMAIL: z.string().email().optional(),
-  EMAIL_SUPPORT_ADDRESS: z
-    .string()
-    .email()
-    .default('webnexoras.bd@gmail.com'),
+  SMTP_USER: optionalEmail('SMTP_USER must be a valid email address'),
+  SMTP_PASS: optionalString(''),
+  NOTIFY_EMAIL: optionalEmail('NOTIFY_EMAIL must be a valid email address'),
+  EMAIL_SUPPORT_ADDRESS: z.string().email().default('webnexoras.bd@gmail.com'),
 
   SSLCOMMERZ_STORE_ID: z.string().min(1, 'SSLCOMMERZ_STORE_ID is required'),
   SSLCOMMERZ_STORE_PASS: z.string().min(1, 'SSLCOMMERZ_STORE_PASS is required'),
-  SSLCOMMERZ_IS_LIVE: z.string().default('false').transform((v) => v === 'true'),
-  SSLCOMMERZ_SUCCESS_URL: z.string().url().or(z.literal('')).optional().default(''),
-  SSLCOMMERZ_FAIL_URL: z.string().url().or(z.literal('')).optional().default(''),
-  SSLCOMMERZ_CANCEL_URL: z.string().url().or(z.literal('')).optional().default(''),
-  SSLCOMMERZ_IPN_URL: z.string().url().or(z.literal('')).optional().default(''),
+  SSLCOMMERZ_IS_LIVE: booleanFlag(false),
+  SSLCOMMERZ_SUCCESS_URL: optionalUrl(),
+  SSLCOMMERZ_FAIL_URL: optionalUrl(),
+  SSLCOMMERZ_CANCEL_URL: optionalUrl(),
+  SSLCOMMERZ_IPN_URL: optionalUrl(),
 
-  CORS_ORIGINS: z.string().default('http://localhost:3000'),
-
-  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900000), // 15 min
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(100),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
 
   OTP_EXPIRES_IN_MINUTES: z.coerce.number().int().positive().default(10),
   EMAIL_VERIFICATION_EXPIRES_HOURS: z.coerce.number().int().positive().default(24),
-  PASSWORD_RESET_TOKEN_EXPIRES_IN_MINUTES: z.coerce
-    .number()
-    .int()
-    .positive()
-    .default(30),
+  PASSWORD_RESET_TOKEN_EXPIRES_IN_MINUTES: z.coerce.number().int().positive().default(30),
+  BCRYPT_SALT_ROUNDS: z.coerce.number().int().min(8).max(15).default(12),
 
   SHIPPING_CHARGE_INSIDE_DHAKA: z.coerce.number().nonnegative().default(60),
   SHIPPING_CHARGE_OUTSIDE_DHAKA: z.coerce.number().nonnegative().default(120),
-
   UNPAID_ORDER_CANCEL_MINUTES: z.coerce.number().int().positive().default(30),
 
-  ADMIN_DEFAULT_EMAIL: z
-    .string()
-    .email()
-    .default('admin@berafashion.com'),
-  ADMIN_DEFAULT_PASSWORD: z.string().optional(),
+  ADMIN_DEFAULT_EMAIL: z.string().email().default('admin@berafashion.com'),
+  ADMIN_DEFAULT_PASSWORD: z.preprocess(emptyToUndefined, z.string().optional()),
 
   CRON_ORDER_CLEANUP: z.string().default('*/30 * * * *'),
   CRON_COUPON_EXPIRY: z.string().default('0 0 * * *'),
@@ -123,29 +129,38 @@ const envSchema = z.object({
   CRON_PRODUCT_PUBLISH: z.string().default('* * * * *'),
   CRON_TIMEZONE: z.string().default('Asia/Dhaka'),
 
-  SWAGGER_ENABLED: z.string().default('false').transform((v) => v === 'true'),
+  SWAGGER_ENABLED: booleanFlag(false),
+  LOG_LEVEL: z.enum(['error', 'warn', 'info', 'http', 'debug']).default('info'),
+}).superRefine((config, ctx) => {
+  const provider = config.EMAIL_PROVIDER === 'auto'
+    ? (config.BREVO_API_KEY ? 'brevo' : 'smtp')
+    : config.EMAIL_PROVIDER;
 
-  LOG_LEVEL: z
-    .enum(['error', 'warn', 'info', 'http', 'debug'])
-    .default('info'),
+  const addError = (field, message) => ctx.addIssue({ code: 'custom', path: [field], message });
 
-  BCRYPT_SALT_ROUNDS: z.coerce.number().int().min(8).max(15).default(12),
+  if (provider === 'smtp') {
+    if (!config.SMTP_USER) addError('SMTP_USER', 'SMTP_USER is required when using SMTP');
+    if (!config.SMTP_PASS) addError('SMTP_PASS', 'SMTP_PASS is required when using SMTP');
+  }
+
+  if (provider === 'brevo') {
+    if (!config.BREVO_API_KEY) addError('BREVO_API_KEY', 'BREVO_API_KEY is required when using Brevo');
+    if (!config.EMAIL_FROM) addError('EMAIL_FROM', 'EMAIL_FROM is required for Brevo and must be a verified sender');
+  }
 });
 
-const _parsed = envSchema.safeParse(process.env);
+const parsed = envSchema.safeParse(process.env);
 
-if (!_parsed.success) {
-  const formatted = (_parsed.error.issues || _parsed.error.errors)
-    .map((e) => `  ${e.path.join('.')}: ${e.message}`)
+if (!parsed.success) {
+  const formatted = parsed.error.issues
+    .map((issue) => `  ${issue.path.join('.')}: ${issue.message}`)
     .join('\n');
 
-  console.error(
-    '\nEnvironment variable validation failed:\n' + formatted + '\n',
-  );
+  console.error(`\nEnvironment variable validation failed:\n${formatted}\n`);
   process.exit(1);
 }
 
-const env = _parsed.data;
+const env = parsed.data;
 
 const frontendOrigin = (() => {
   try {
@@ -156,12 +171,15 @@ const frontendOrigin = (() => {
 })();
 
 env.CORS_ORIGINS_LIST = Array.from(new Set([
-  ...env.CORS_ORIGINS.split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean),
+  ...env.CORS_ORIGINS.split(',').map((origin) => origin.trim().replace(/\/$/, '')).filter(Boolean),
   ...(frontendOrigin ? [frontendOrigin] : []),
 ]));
 
-env.IS_PRODUCTION = env.NODE_ENV === 'production';
+env.EMAIL_PROVIDER_SELECTED = env.EMAIL_PROVIDER === 'auto'
+  ? (env.BREVO_API_KEY ? 'brevo' : 'smtp')
+  : env.EMAIL_PROVIDER;
 
+env.IS_PRODUCTION = env.NODE_ENV === 'production';
 env.IS_DEVELOPMENT = env.NODE_ENV === 'development';
 
 module.exports = env;

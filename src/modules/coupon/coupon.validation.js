@@ -1,11 +1,14 @@
 'use strict';
 
 const { z } = require('zod');
+const { objectId, requiredEnum, requiredNumber, requireAtLeastOneField } = require('../../utils/validation');
 
-const objectId = z
-  .string({ error: 'ID is required' })
-  .length(24, 'Must be a valid 24-character ObjectId')
-  .regex(/^[a-f\d]{24}$/i, 'Must be a valid ObjectId');
+const futureIsoDate = z
+  .string({ error: 'Expiry date is required' })
+  .datetime({ message: 'expiresAt must be a valid ISO 8601 date-time string' })
+  .refine((value) => new Date(value) > new Date(), {
+    message: 'Expiry date must be in the future',
+  });
 
 const createCouponSchema = z
   .object({
@@ -15,12 +18,12 @@ const createCouponSchema = z
       .min(2, 'Code must be at least 2 characters')
       .max(50, 'Code cannot exceed 50 characters')
       .toUpperCase(),
-    type: z.enum(['percentage', 'fixed'], {
-      error: (issue) => issue.input === undefined ? 'Coupon type is required' : 'Type must be "percentage" or "fixed"',
-    }),
-    value: z
-      .number({ error: (issue) => issue.input === undefined ? 'Value is required' : 'Value must be a number' })
-      .positive('Value must be positive'),
+    type: requiredEnum(
+      ['percentage', 'fixed'],
+      'Coupon type is required',
+      'Type must be "percentage" or "fixed"',
+    ),
+    value: requiredNumber('Value', { positive: true }),
     minimumOrderAmount: z
       .number()
       .min(0, 'Minimum order amount cannot be negative')
@@ -31,12 +34,7 @@ const createCouponSchema = z
       .positive('Maximum discount must be positive')
       .optional()
       .nullable(),
-    expiresAt: z
-      .string({ error: 'Expiry date is required' })
-      .datetime({ message: 'expiresAt must be a valid ISO 8601 date-time string' })
-      .refine((d) => new Date(d) > new Date(), {
-        message: 'Expiry date must be in the future',
-      }),
+    expiresAt: futureIsoDate,
     usageLimit: z
       .number()
       .int('Usage limit must be an integer')
@@ -44,55 +42,43 @@ const createCouponSchema = z
       .optional()
       .nullable(),
     isFirstOrderOnly: z.boolean().optional().default(false),
-    applicableCategories: z.array(objectId).optional().default([]),
-    applicableProducts: z.array(objectId).optional().default([]),
+    applicableCategories: z.array(objectId('category ID')).optional().default([]),
+    applicableProducts: z.array(objectId('product ID')).optional().default([]),
   })
-  .refine(
-    (data) => {
-      if (data.type === 'percentage' && data.value > 100) return false;
-      return true;
-    },
-    { message: 'Percentage value cannot exceed 100', path: ['value'] }
-  );
+  .refine((data) => !(data.type === 'percentage' && data.value > 100), {
+    message: 'Percentage value cannot exceed 100',
+    path: ['value'],
+  });
 
-const updateCouponSchema = z
-  .object({
+const updateCouponSchema = requireAtLeastOneField(
+  z.object({
     code: z.string().trim().min(2).max(50).toUpperCase().optional(),
     type: z.enum(['percentage', 'fixed']).optional(),
-    value: z.number().positive().optional(),
+    value: z.number().positive('Value must be positive').optional(),
     minimumOrderAmount: z.number().min(0).optional(),
     maximumDiscount: z.number().positive().optional().nullable(),
-    expiresAt: z
-      .string()
-      .datetime()
-      .refine((d) => new Date(d) > new Date(), {
-        message: 'Expiry date must be in the future',
-      })
-      .optional(),
+    expiresAt: futureIsoDate.optional(),
     usageLimit: z.number().int().positive().optional().nullable(),
     isFirstOrderOnly: z.boolean().optional(),
     isActive: z.boolean().optional(),
-    applicableCategories: z.array(objectId).optional(),
-    applicableProducts: z.array(objectId).optional(),
-  })
-  .refine(
-    (data) => {
-      if (data.type === 'percentage' && data.value !== undefined && data.value > 100) return false;
-      return true;
-    },
-    { message: 'Percentage value cannot exceed 100', path: ['value'] }
-  );
+    applicableCategories: z.array(objectId('category ID')).optional(),
+    applicableProducts: z.array(objectId('product ID')).optional(),
+  }),
+).refine((data) => !(data.type === 'percentage' && data.value !== undefined && data.value > 100), {
+  message: 'Percentage value cannot exceed 100',
+  path: ['value'],
+});
 
 const applyCouponSchema = z.object({
   code: z
     .string({ error: 'Coupon code is required' })
     .trim()
-    .min(1)
+    .min(1, 'Coupon code cannot be empty')
     .toUpperCase(),
 });
 
 const couponIdSchema = z.object({
-  id: objectId,
+  id: objectId('coupon ID'),
 });
 
 module.exports = {

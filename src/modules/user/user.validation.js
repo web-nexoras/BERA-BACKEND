@@ -1,43 +1,16 @@
 'use strict';
 
 const { z } = require('zod');
-const { isValidObjectId } = require('../../utils/helpers');
+const { objectId, bdPhoneField, requireAtLeastOneField } = require('../../utils/validation');
 
-const objectIdSchema = z
-  .string()
-  .refine(isValidObjectId, { message: 'Invalid ID format' });
-
-const phoneField = z
-  .string()
-  .regex(
-    /^(?:\+?880|0)1[3-9]\d{8}$/,
-    'Please provide a valid Bangladeshi phone number',
-  );
-
-const updateProfileSchema = z
-  .object({
-    name: z
-      .string()
-      .trim()
-      .min(2, 'Name must be at least 2 characters')
-      .max(100, 'Name cannot exceed 100 characters')
-      .optional(),
-    phone: phoneField.optional().nullable(),
-    avatar: z.string().url('Avatar must be a valid URL').optional().nullable(),
-  })
-  .refine(
-    (data) => Object.keys(data).length > 0,
-    { message: 'At least one field must be provided for update' },
-  );
-
-const addAddressSchema = z.object({
-  label: z.enum(['home', 'work', 'other']).default('home'),
+const addressFields = {
+  label: z.enum(['home', 'work', 'other']),
   recipientName: z
     .string({ error: 'Recipient name is required' })
     .trim()
     .min(2, 'Recipient name must be at least 2 characters')
     .max(100, 'Recipient name cannot exceed 100 characters'),
-  phone: phoneField,
+  phone: bdPhoneField(),
   addressLine1: z
     .string({ error: 'Address line 1 is required' })
     .trim()
@@ -66,67 +39,51 @@ const addAddressSchema = z.object({
     .max(100, 'Division cannot exceed 100 characters'),
   postalCode: z
     .string({ error: 'Postal code is required' })
+    .trim()
     .regex(/^\d{4}$/, 'Postal code must be a 4-digit number'),
-  isDefault: z.boolean().default(false),
+  isDefault: z.boolean(),
+};
+
+const updateProfileSchema = requireAtLeastOneField(
+  z.object({
+    name: z
+      .string()
+      .trim()
+      .min(2, 'Name must be at least 2 characters')
+      .max(100, 'Name cannot exceed 100 characters')
+      .optional(),
+    phone: bdPhoneField().optional().nullable(),
+    avatar: z.string().url('Avatar must be a valid URL').optional().nullable(),
+  }),
+);
+
+const addAddressSchema = z.object({
+  ...addressFields,
+  label: addressFields.label.default('home'),
+  isDefault: addressFields.isDefault.default(false),
 });
 
-const updateAddressSchema = z
-  .object({
-    label: z.enum(['home', 'work', 'other']).optional(),
-    recipientName: z
-      .string()
-      .trim()
-      .min(2, 'Recipient name must be at least 2 characters')
-      .max(100, 'Recipient name cannot exceed 100 characters')
-      .optional(),
-    phone: phoneField.optional(),
-    addressLine1: z
-      .string()
-      .trim()
-      .min(5, 'Address line 1 must be at least 5 characters')
-      .max(200, 'Address line 1 cannot exceed 200 characters')
-      .optional(),
-    addressLine2: z
-      .string()
-      .trim()
-      .max(200, 'Address line 2 cannot exceed 200 characters')
-      .optional()
-      .nullable(),
-    city: z
-      .string()
-      .trim()
-      .min(2, 'City must be at least 2 characters')
-      .max(100, 'City cannot exceed 100 characters')
-      .optional(),
-    district: z
-      .string()
-      .trim()
-      .min(2, 'District must be at least 2 characters')
-      .max(100, 'District cannot exceed 100 characters')
-      .optional(),
-    division: z
-      .string()
-      .trim()
-      .min(2, 'Division must be at least 2 characters')
-      .max(100, 'Division cannot exceed 100 characters')
-      .optional(),
-    postalCode: z
-      .string()
-      .regex(/^\d{4}$/, 'Postal code must be a 4-digit number')
-      .optional(),
-    isDefault: z.boolean().optional(),
-  })
-  .refine(
-    (data) => Object.keys(data).length > 0,
-    { message: 'At least one field must be provided for update' },
-  );
+const updateAddressSchema = requireAtLeastOneField(
+  z.object({
+    label: addressFields.label.optional(),
+    recipientName: addressFields.recipientName.optional(),
+    phone: addressFields.phone.optional(),
+    addressLine1: addressFields.addressLine1.optional(),
+    addressLine2: addressFields.addressLine2,
+    city: addressFields.city.optional(),
+    district: addressFields.district.optional(),
+    division: addressFields.division.optional(),
+    postalCode: addressFields.postalCode.optional(),
+    isDefault: addressFields.isDefault.optional(),
+  }),
+);
 
 const addressIdParamSchema = z.object({
-  addressId: objectIdSchema,
+  addressId: objectId('addressId'),
 });
 
 module.exports = {
-  objectIdSchema,
+  objectIdSchema: objectId('ID'),
   updateProfileSchema,
   addAddressSchema,
   updateAddressSchema,

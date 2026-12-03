@@ -1,11 +1,20 @@
 'use strict';
 
 const { z } = require('zod');
+const { objectId, bdPhoneField, requiredEnum, pageQuery, limitQuery } = require('../../utils/validation');
 
-const objectId = z
-  .string({ error: 'ID is required' })
-  .length(24, 'Must be a valid 24-character ObjectId')
-  .regex(/^[a-f\d]{24}$/i, 'Must be a valid ObjectId');
+const ORDER_STATUSES = [
+  'pending',
+  'confirmed',
+  'processing',
+  'shipped',
+  'delivered',
+  'cancelled',
+  'return_requested',
+  'returned',
+];
+
+const PAYMENT_STATUSES = ['pending', 'paid', 'failed', 'refunded', 'partial_refund'];
 
 const shippingAddressSchema = z.object({
   recipientName: z
@@ -13,13 +22,7 @@ const shippingAddressSchema = z.object({
     .trim()
     .min(2, 'Recipient name must be at least 2 characters')
     .max(100, 'Recipient name cannot exceed 100 characters'),
-  phone: z
-    .string({ error: 'Phone number is required' })
-    .trim()
-    .regex(
-      /^(?:\+8801|8801|01)[3-9]\d{8}$/,
-      'Please provide a valid Bangladeshi phone number'
-    ),
+  phone: bdPhoneField(),
   email: z.string().email('Please provide a valid email').trim().toLowerCase().optional(),
   addressLine1: z
     .string({ error: 'Address line 1 is required' })
@@ -45,33 +48,29 @@ const shippingAddressSchema = z.object({
   postalCode: z.string().trim().max(10).optional(),
 });
 
-const checkoutSchema = z.object({
-  shippingAddress: shippingAddressSchema,
-  paymentMethod: z.enum(['cod', 'sslcommerz'], {
-    error: (issue) => issue.input === undefined ? 'Payment method is required' : 'Payment method must be "cod" or "sslcommerz"',
-  }),
-  couponCode: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .optional()
-    .nullable(),
-  notes: z.string().trim().max(500, 'Notes cannot exceed 500 characters').optional(),
-}).superRefine((data, ctx) => {
-  if (data.paymentMethod === 'sslcommerz' && !data.shippingAddress.email) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['shippingAddress', 'email'],
-      message: 'Email is required for guest SSLCommerz checkout',
-    });
-  }
-});
+const checkoutSchema = z
+  .object({
+    shippingAddress: shippingAddressSchema,
+    paymentMethod: requiredEnum(
+      ['cod', 'sslcommerz'],
+      'Payment method is required',
+      'Payment method must be "cod" or "sslcommerz"',
+    ),
+    couponCode: z.string().trim().toUpperCase().optional().nullable(),
+    notes: z.string().trim().max(500, 'Notes cannot exceed 500 characters').optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.paymentMethod === 'sslcommerz' && !data.shippingAddress.email) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['shippingAddress', 'email'],
+        message: 'Email is required for guest SSLCommerz checkout',
+      });
+    }
+  });
 
 const updateOrderStatusSchema = z.object({
-  status: z.enum(
-    ['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled', 'return_requested', 'returned'],
-    { error: (issue) => issue.input === undefined ? 'Status is required' : 'Invalid order status' }
-  ),
+  status: requiredEnum(ORDER_STATUSES, 'Status is required', 'Invalid order status'),
   note: z.string().trim().max(500).optional(),
 });
 
@@ -84,40 +83,35 @@ const cancelOrderSchema = z.object({
 });
 
 const orderQuerySchema = z.object({
-  page: z
-    .string()
-    .regex(/^\d+$/, 'Page must be a positive integer')
-    .transform(Number)
-    .default('1'),
-  limit: z
-    .string()
-    .regex(/^\d+$/, 'Limit must be a positive integer')
-    .transform(Number)
-    .default('10'),
-  status: z
-    .enum(['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled', 'return_requested', 'returned'])
-    .optional(),
-  paymentStatus: z
-    .enum(['pending', 'paid', 'failed', 'refunded', 'partial_refund'])
-    .optional(),
+  page: pageQuery(),
+  limit: limitQuery(10, 100),
+  status: z.enum(ORDER_STATUSES).optional(),
+  paymentStatus: z.enum(PAYMENT_STATUSES).optional(),
   startDate: z.string().datetime().optional(),
   endDate: z.string().datetime().optional(),
   search: z.string().trim().max(100).optional(),
 });
 
 const orderIdParamSchema = z.object({
-  orderId: objectId,
+  orderId: objectId('orderId'),
 });
 
-const trackOrderQuerySchema = z.object({
-  orderNumber: z.string().regex(/^NF-\d{4}-(?:[A-F0-9]{6}|[A-F0-9]{12})$/, 'Invalid order number'),
-  phone: z.string().trim().min(1).max(30).optional(),
-  email: z.string().trim().email().toLowerCase().optional(),
-}).strict().superRefine((data, ctx) => {
-  if (!data.phone && !data.email) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['phone'], message: 'Phone or email is required for verification' });
-  }
-});
+const trackOrderQuerySchema = z
+  .object({
+    orderNumber: z.string().regex(/^NF-\d{4}-(?:[A-F0-9]{6}|[A-F0-9]{12})$/, 'Invalid order number'),
+    phone: z.string().trim().min(1).max(30).optional(),
+    email: z.string().trim().email().toLowerCase().optional(),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (!data.phone && !data.email) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['phone'],
+        message: 'Phone or email is required for verification',
+      });
+    }
+  });
 
 module.exports = {
   checkoutSchema,

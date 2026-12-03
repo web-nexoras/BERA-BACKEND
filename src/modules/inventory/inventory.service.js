@@ -72,7 +72,7 @@ async function adjustStock(variantId, quantity, type, direction, reference, admi
     updatedVariant = await ProductVariant.findOneAndUpdate(
       filter,
       { $inc: { stock: increase ? quantity : -quantity } },
-      { new: true, session, runValidators: true },
+      { returnDocument: 'after', session, runValidators: true },
     );
     if (!updatedVariant) {
       const exists = await ProductVariant.exists({ _id: variantId }).session(session);
@@ -147,7 +147,7 @@ async function reserveStock(variantId, quantity, session, reference = '') {
   const variant = await ProductVariant.findOneAndUpdate(
     { _id: variantId, stock: { $gte: quantity } },
     { $inc: { stock: -quantity } },
-    { new: true, session },
+    { returnDocument: 'after', session },
   );
   if (!variant) throw new AppError('Insufficient stock for this item. Please update your cart.', StatusCodes.CONFLICT);
 
@@ -163,7 +163,7 @@ async function releaseStock(variantId, quantity, session, reference = '') {
   const variant = await ProductVariant.findOneAndUpdate(
     { _id: variantId },
     { $inc: { stock: quantity } },
-    { new: true, session },
+    { returnDocument: 'after', session },
   );
   if (!variant) throw new AppError('Variant not found', StatusCodes.NOT_FOUND);
 

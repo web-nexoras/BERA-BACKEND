@@ -1,6 +1,5 @@
 'use strict';
 
-const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const { StatusCodes } = require('http-status-codes');
 
@@ -11,22 +10,39 @@ const logger = require('../../utils/logger');
 const { hashToken } = require('../../utils/helpers');
 const emailService = require('../../services/email.service');
 
-const signAccessToken = (user) =>
-  jwt.sign({ id: user._id.toString(), role: user.role, email: user.email }, env.JWT_ACCESS_SECRET, { expiresIn: env.JWT_ACCESS_EXPIRES_IN });
+const MAX_ACTIVE_REFRESH_TOKENS = 5;
 
-const signRefreshToken = (user) =>
-  jwt.sign({ id: user._id.toString() }, env.JWT_REFRESH_SECRET, { expiresIn: env.JWT_REFRESH_EXPIRES_IN });
+function signAccessToken(user) {
+  return jwt.sign(
+    { id: user._id.toString(), role: user.role, email: user.email },
+    env.JWT_ACCESS_SECRET,
+    { expiresIn: env.JWT_ACCESS_EXPIRES_IN },
+  );
+}
 
-const generateTokenPair = (user) => ({
-  accessToken: signAccessToken(user),
-  refreshToken: signRefreshToken(user),
-});
+function signRefreshToken(user) {
+  return jwt.sign(
+    { id: user._id.toString() },
+    env.JWT_REFRESH_SECRET,
+    { expiresIn: env.JWT_REFRESH_EXPIRES_IN },
+  );
+}
 
-async function register(data) {
-  const { name, email, password, phone } = data;
+function generateTokenPair(user) {
+  return {
+    accessToken: signAccessToken(user),
+    refreshToken: signRefreshToken(user),
+  };
+}
 
-  const existing = await User.findByEmail(email);
-  if (existing) throw new AppError('Email already registered.', StatusCodes.CONFLICT);
+async function register({ name, email, password, phone }) {
+  const existingUser = await User.findByEmail(email);
+  if (existingUser) {
+    const message = existingUser.isEmailVerified
+      ? 'Email already registered.'
+      : 'Email already registered. Please verify your email or request a new verification code.';
+    throw new AppError(message, StatusCodes.CONFLICT);
+  }
 
   const user = await User.create({ name, email, password, phone });
   const otp = user.createEmailVerificationOtp();
@@ -34,10 +50,16 @@ async function register(data) {
 
   try {
     await emailService.sendVerificationOtpEmail(user, otp);
-  } catch (e) {
-    logger.error('Verification email failed', { error: e.message });
+  } catch (error) {
+    // Roll back the new account if we could not deliver the initial OTP email
+    // so the user can retry registration cleanly after fixing email delivery.
+    await User.deleteOne({ _id: user._id }).catch(() => {});
+    logger.error('Verification OTP email failed during signup', {
+      email: user.email,
+      error: error.message,
+    });
     throw new AppError(
-      'Account created, but verification email could not be sent. Please try the resend verification endpoint.',
+      'Could not send verification code to your email. Please try again shortly.',
       StatusCodes.BAD_GATEWAY,
     );
   }
@@ -47,56 +69,80 @@ async function register(data) {
 
 async function login(email, password) {
   const user = await User.findByEmail(email).select('+password +refreshTokens');
-  if (!user) throw new AppError('Invalid email or password.', StatusCodes.UNAUTHORIZED);
+  if (!user) {
+    throw new AppError('Invalid email or password.', StatusCodes.UNAUTHORIZED);
+  }
 
-  const valid = await user.comparePassword(password);
-  if (!valid) throw new AppError('Invalid email or password.', StatusCodes.UNAUTHORIZED);
+  const isPasswordValid = await user.comparePassword(password);
+  if (!isPasswordValid) {
+    throw new AppError('Invalid email or password.', StatusCodes.UNAUTHORIZED);
+  }
 
-  if (user.isBlocked) throw new AppError('Account suspended. Contact support.', StatusCodes.FORBIDDEN);
+  if (user.isBlocked) {
+    throw new AppError('Account suspended. Contact support.', StatusCodes.FORBIDDEN);
+  }
 
   const { accessToken, refreshToken } = generateTokenPair(user);
-  user.refreshTokens = [hashToken(refreshToken), ...(user.refreshTokens || [])].slice(0, 5);
+  user.refreshTokens = [hashToken(refreshToken), ...(user.refreshTokens || [])].slice(0, MAX_ACTIVE_REFRESH_TOKENS);
   user.lastLogin = new Date();
   await user.save({ validateBeforeSave: false });
 
-  return { user: user.toJSON(), accessToken, refreshToken };
+  return {
+    user: user.toJSON(),
+    accessToken,
+    refreshToken,
+  };
 }
 
 async function verifyEmail(rawToken) {
-  const hashed = hashToken(rawToken);
+  const hashedToken = hashToken(rawToken);
   const user = await User.findOne({
-    emailVerificationToken: hashed,
+    emailVerificationToken: hashedToken,
     emailVerificationTokenExpires: { $gt: Date.now() },
   }).select('+emailVerificationToken +emailVerificationTokenExpires');
 
-  if (!user) throw new AppError('Verification token is invalid or expired.', StatusCodes.BAD_REQUEST);
+  if (!user) {
+    throw new AppError('Verification token is invalid or expired.', StatusCodes.BAD_REQUEST);
+  }
 
   user.isEmailVerified = true;
   user.emailVerificationToken = undefined;
   user.emailVerificationTokenExpires = undefined;
   await user.save({ validateBeforeSave: false });
 
-  try { await emailService.sendWelcomeEmail(user); } catch (e) { logger.error('Welcome email failed', { error: e.message }); }
+  try {
+    await emailService.sendWelcomeEmail(user);
+  } catch (error) {
+    logger.error('Welcome email failed', { email: user.email, error: error.message });
+  }
 
   return user.toJSON();
 }
 
 async function verifyEmailOtp(email, otp) {
-  const hashed = hashToken(otp);
+  const normalizedEmail = String(email).toLowerCase().trim();
+  const hashedOtp = hashToken(String(otp).trim());
+
   const user = await User.findOne({
-    email: email.toLowerCase().trim(),
-    emailVerificationToken: hashed,
+    email: normalizedEmail,
+    emailVerificationToken: hashedOtp,
     emailVerificationTokenExpires: { $gt: Date.now() },
   }).select('+emailVerificationToken +emailVerificationTokenExpires');
 
-  if (!user) throw new AppError('Verification code is invalid or expired.', StatusCodes.BAD_REQUEST);
+  if (!user) {
+    throw new AppError('Verification code is invalid or expired.', StatusCodes.BAD_REQUEST);
+  }
 
   user.isEmailVerified = true;
   user.emailVerificationToken = undefined;
   user.emailVerificationTokenExpires = undefined;
   await user.save({ validateBeforeSave: false });
 
-  try { await emailService.sendWelcomeEmail(user); } catch (e) { logger.error('Welcome email failed', { error: e.message }); }
+  try {
+    await emailService.sendWelcomeEmail(user);
+  } catch (error) {
+    logger.error('Welcome email failed', { email: user.email, error: error.message });
+  }
 
   return user.toJSON();
 }
@@ -107,18 +153,19 @@ async function resendVerificationEmail(email) {
 
   const otp = user.createEmailVerificationOtp();
   await user.save({ validateBeforeSave: false });
+
   try {
     await emailService.sendVerificationOtpEmail(user, otp);
-  } catch (err) {
-    logger.error('Verification email resend failed', { error: err.message });
+  } catch (error) {
+    logger.error('Verification OTP resend failed', { email: user.email, error: error.message });
     throw new AppError(
-      'Verification email could not be sent. Please try again later.',
+      'Verification code could not be sent. Please try again later.',
       StatusCodes.BAD_GATEWAY,
     );
   }
 }
 
-// Don't reveal whether an email exists.
+// Return silently if the email does not exist so attackers cannot enumerate accounts.
 async function forgotPassword(email) {
   const user = await User.findByEmail(email);
   if (!user) return;
@@ -127,24 +174,27 @@ async function forgotPassword(email) {
   await user.save({ validateBeforeSave: false });
 
   try {
-    const url = `${env.FRONTEND_URL}/reset-password/${rawToken}`;
-    await emailService.sendPasswordResetEmail(user, url);
-  } catch (e) {
+    const resetUrl = `${env.FRONTEND_URL}/reset-password/${rawToken}`;
+    await emailService.sendPasswordResetEmail(user, resetUrl);
+  } catch (error) {
     user.passwordResetToken = undefined;
     user.passwordResetTokenExpires = undefined;
     await user.save({ validateBeforeSave: false });
+    logger.error('Password reset email failed', { email: user.email, error: error.message });
     throw new AppError('Failed to send reset email. Try again.', StatusCodes.INTERNAL_SERVER_ERROR);
   }
 }
 
 async function resetPassword(rawToken, password) {
-  const hashed = hashToken(rawToken);
+  const hashedToken = hashToken(rawToken);
   const user = await User.findOne({
-    passwordResetToken: hashed,
+    passwordResetToken: hashedToken,
     passwordResetTokenExpires: { $gt: Date.now() },
   }).select('+passwordResetToken +passwordResetTokenExpires +refreshTokens');
 
-  if (!user) throw new AppError('Reset token is invalid or expired.', StatusCodes.BAD_REQUEST);
+  if (!user) {
+    throw new AppError('Reset token is invalid or expired.', StatusCodes.BAD_REQUEST);
+  }
 
   user.password = password;
   user.passwordResetToken = undefined;
@@ -155,7 +205,7 @@ async function resetPassword(rawToken, password) {
   return user.toJSON();
 }
 
-// Rotate refresh tokens.
+// Rotate refresh tokens on each use.
 async function refreshAccessToken(refreshToken) {
   let decoded;
   try {
@@ -164,17 +214,21 @@ async function refreshAccessToken(refreshToken) {
     throw new AppError('Invalid or expired refresh token.', StatusCodes.UNAUTHORIZED);
   }
 
-  const hashed = hashToken(refreshToken);
+  const hashedToken = hashToken(refreshToken);
   const user = await User.findById(decoded.id).select('+refreshTokens');
 
-  if (!user || !user.refreshTokens.includes(hashed))
+  if (!user || !user.refreshTokens.includes(hashedToken)) {
     throw new AppError('Refresh token revoked. Please log in again.', StatusCodes.UNAUTHORIZED);
+  }
 
-  if (user.isBlocked) throw new AppError('Account suspended.', StatusCodes.FORBIDDEN);
+  if (user.isBlocked) {
+    throw new AppError('Account suspended.', StatusCodes.FORBIDDEN);
+  }
 
   const tokens = generateTokenPair(user);
-  const newHashed = hashToken(tokens.refreshToken);
-  user.refreshTokens = user.refreshTokens.filter((t) => t !== hashed).concat(newHashed).slice(0, 5);
+  const newHashedToken = hashToken(tokens.refreshToken);
+  const remainingTokens = user.refreshTokens.filter((token) => token !== hashedToken);
+  user.refreshTokens = [newHashedToken, ...remainingTokens].slice(0, MAX_ACTIVE_REFRESH_TOKENS);
   await user.save({ validateBeforeSave: false });
 
   return tokens;
@@ -182,16 +236,20 @@ async function refreshAccessToken(refreshToken) {
 
 async function logout(userId, refreshToken) {
   if (!refreshToken) return;
-  const hashed = hashToken(refreshToken);
-  await User.findByIdAndUpdate(userId, { $pull: { refreshTokens: hashed } });
+  const hashedToken = hashToken(refreshToken);
+  await User.findByIdAndUpdate(userId, { $pull: { refreshTokens: hashedToken } });
 }
 
 async function changePassword(userId, currentPassword, newPassword) {
   const user = await User.findById(userId).select('+password +refreshTokens');
-  if (!user) throw new AppError('User not found.', StatusCodes.NOT_FOUND);
+  if (!user) {
+    throw new AppError('User not found.', StatusCodes.NOT_FOUND);
+  }
 
-  const valid = await user.comparePassword(currentPassword);
-  if (!valid) throw new AppError('Current password is incorrect.', StatusCodes.UNAUTHORIZED);
+  const isCurrentValid = await user.comparePassword(currentPassword);
+  if (!isCurrentValid) {
+    throw new AppError('Current password is incorrect.', StatusCodes.UNAUTHORIZED);
+  }
 
   user.password = newPassword;
   user.refreshTokens = [];
@@ -200,4 +258,15 @@ async function changePassword(userId, currentPassword, newPassword) {
   return user.toJSON();
 }
 
-module.exports = { register, login, verifyEmail, verifyEmailOtp, resendVerificationEmail, forgotPassword, resetPassword, refreshAccessToken, logout, changePassword };
+module.exports = {
+  register,
+  login,
+  verifyEmail,
+  verifyEmailOtp,
+  resendVerificationEmail,
+  forgotPassword,
+  resetPassword,
+  refreshAccessToken,
+  logout,
+  changePassword,
+};

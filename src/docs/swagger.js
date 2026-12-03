@@ -300,6 +300,17 @@ const swaggerSpec = {
         responses: { 200: { description: 'Email verified successfully' }, 400: { description: 'Invalid or expired code' } },
       },
     },
+    '/auth/resend-verification': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Resend the 6-digit email verification code',
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['email'], properties: { email: { type: 'string', format: 'email' } } } } },
+        },
+        responses: { 200: { description: 'Verification code sent (if account exists and is unverified)' } },
+      },
+    },
     '/auth/forgot-password': {
       post: {
         tags: ['Auth'],
@@ -580,7 +591,8 @@ const swaggerSpec = {
                 properties: {
                   variantId: { type: 'string' },
                   quantity: { type: 'integer', minimum: 1 },
-                  type: { type: 'string', enum: ['increment', 'decrement'] },
+                  type: { type: 'string', enum: ['purchase', 'sale', 'adjustment', 'return', 'damaged', 'initial'] },
+                  direction: { type: 'string', enum: ['increase', 'decrease'] },
                   reference: { type: 'string' },
                   notes: { type: 'string' },
                 },

@@ -1,43 +1,51 @@
 'use strict';
 
 const { z } = require('zod');
-
-const objectId = z
-  .string()
-  .regex(/^[a-f\d]{24}$/i, 'Invalid MongoDB ObjectId');
+const { objectId, requiredNumber, requireAtLeastOneField } = require('../../utils/validation');
 
 const createZoneSchema = z.object({
-  name: z.string().min(2, 'Zone name must be at least 2 characters').trim(),
+  name: z
+    .string({ error: 'Zone name is required' })
+    .trim()
+    .min(2, 'Zone name must be at least 2 characters'),
   districts: z
-    .array(z.string().min(1).trim())
+    .array(z.string().trim().min(1, 'District name cannot be empty'))
     .min(1, 'At least one district is required'),
-  charge: z.number().nonnegative('Charge must be 0 or greater'),
+  charge: requiredNumber('Charge', { min: 0 }),
   estimatedDays: z
-    .string()
-    .min(1, 'Estimated days is required')
-    .trim(),
+    .string({ error: 'Estimated days is required' })
+    .trim()
+    .min(1, 'Estimated days is required'),
   isActive: z.boolean().optional().default(true),
 });
 
-const updateZoneSchema = z
-  .object({
-    name: z.string().min(2).trim().optional(),
-    districts: z.array(z.string().min(1).trim()).min(1).optional(),
-    charge: z.number().nonnegative().optional(),
-    estimatedDays: z.string().min(1).trim().optional(),
+const updateZoneSchema = requireAtLeastOneField(
+  z.object({
+    name: z.string().trim().min(2, 'Zone name must be at least 2 characters').optional(),
+    districts: z.array(z.string().trim().min(1)).min(1).optional(),
+    charge: z.number().nonnegative('Charge cannot be negative').optional(),
+    estimatedDays: z.string().trim().min(1).optional(),
     isActive: z.boolean().optional(),
-  })
-  .refine(
-    (data) => Object.keys(data).length > 0,
-    { message: 'At least one field must be provided for update' },
-  );
+  }),
+);
 
-const getChargeSchema = z.object({
-  district: z.string().trim().min(2, 'District must be at least 2 characters').max(100, 'District cannot exceed 100 characters'),
-}).strict();
+const zoneIdParamSchema = z.object({
+  id: objectId('zone ID'),
+});
+
+const getChargeSchema = z
+  .object({
+    district: z
+      .string({ error: 'District is required' })
+      .trim()
+      .min(2, 'District must be at least 2 characters')
+      .max(100, 'District cannot exceed 100 characters'),
+  })
+  .strict();
 
 module.exports = {
   createZoneSchema,
   updateZoneSchema,
+  zoneIdParamSchema,
   getChargeSchema,
 };

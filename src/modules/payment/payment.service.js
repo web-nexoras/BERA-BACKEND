@@ -104,7 +104,7 @@ const initSSLCommerzPayment = async (order, user) => {
   await Payment.findOneAndUpdate(
     { order: order._id },
     { $set: { order: order._id, user: user._id, method: 'sslcommerz', amount: order.pricing.total, currency: 'BDT', status: 'pending', transactionId: tranId, gatewayResponse: { sessionkey: data.sessionkey } }, $unset: { valId: 1 } },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   );
 
   await Order.findByIdAndUpdate(order._id, { 'shipping.trackingNumber': tranId });
@@ -196,7 +196,7 @@ const verifySSLCommerzPayment = async (sslData) => {
   const updatedPayment = await Payment.findOneAndUpdate(
     { _id: payment._id, status: 'pending' },
     { $set: { status: 'completed', paidAt: new Date(), valId: val_id, gatewayResponse: validationData } },
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   );
   if (!updatedPayment) {
     const currentPayment = await Payment.findById(payment._id);
@@ -256,7 +256,7 @@ const confirmCODOrder = async (orderId) => {
   const payment = await Payment.findOneAndUpdate(
     { order: orderId },
     { order: orderId, user: order.user, method: 'cod', amount: order.pricing.total, currency: 'BDT', status: 'pending', transactionId: generateTranId() },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   );
 
   order.paymentStatus = 'pending';
@@ -339,7 +339,7 @@ const processRefund = async (orderId, amount, adminId) => {
           status: fullyRefunded ? 'refunded' : 'completed',
         },
       },
-      { session, new: true, runValidators: true },
+      { session, returnDocument: 'after', runValidators: true },
     );
     if (!updatedPayment) throw new AppError('Payment changed while processing the refund.', StatusCodes.CONFLICT);
 
@@ -356,7 +356,7 @@ const processRefund = async (orderId, amount, adminId) => {
           },
         },
       },
-      { session, new: true },
+      { session, returnDocument: 'after' },
     );
     if (!order) throw new AppError('Order not found.', StatusCodes.NOT_FOUND);
 
@@ -378,7 +378,7 @@ const _markPaymentFailed = async (payment, order, sslData, reason) => {
     const updated = await getPayment().findOneAndUpdate(
       { _id: payment._id, status: 'pending' },
       { $set: { status: 'failed', gatewayResponse: { ...(payment.gatewayResponse || {}), ...sslData } } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     );
     if (updated) {
       markedFailed = true;

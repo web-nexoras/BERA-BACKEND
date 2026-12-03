@@ -1,12 +1,14 @@
 'use strict';
 
+const { StatusCodes } = require('http-status-codes');
 const asyncHandler = require('../../utils/asyncHandler');
 const returnService = require('./return.service');
 const { successResponse, paginatedResponse } = require('../../utils/apiResponse');
-const { StatusCodes } = require('http-status-codes');
 
-const createReturn = asyncHandler(async (req, res) =>
-  successResponse(res, 'Return request submitted', await returnService.createReturnRequest(req.user.id, req.body), StatusCodes.CREATED));
+const createReturn = asyncHandler(async (req, res) => {
+  const returnDoc = await returnService.createReturnRequest(req.user.id, req.body);
+  return successResponse(res, 'Return request submitted', returnDoc, StatusCodes.CREATED);
+});
 
 const getMyReturns = asyncHandler(async (req, res) => {
   const { returns, pagination } = await returnService.getMyReturns(req.user.id, req.query);
@@ -23,4 +25,9 @@ const updateReturnStatus = asyncHandler(async (req, res) => {
   return successResponse(res, 'Return status updated', returnDoc);
 });
 
-module.exports = { createReturn, getMyReturns, getAllReturns, updateReturnStatus };
+module.exports = {
+  createReturn,
+  getMyReturns,
+  getAllReturns,
+  updateReturnStatus,
+};

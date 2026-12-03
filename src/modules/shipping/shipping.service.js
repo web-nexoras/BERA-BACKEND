@@ -71,7 +71,11 @@ const createZone = async (data) => {
 };
 
 const updateZone = async (id, data) => {
-  const zone = await ShippingZone.findByIdAndUpdate(id, { $set: data }, { new: true, runValidators: true });
+  const zone = await ShippingZone.findByIdAndUpdate(
+    id,
+    { $set: data },
+    { returnDocument: 'after', runValidators: true },
+  );
   if (!zone) throw new AppError('Shipping zone not found.', StatusCodes.NOT_FOUND);
   logger.info('Shipping zone updated', { id, changes: Object.keys(data) });
   return zone;
@@ -79,7 +83,11 @@ const updateZone = async (id, data) => {
 
 // Deactivate instead of deleting.
 const deleteZone = async (id) => {
-  const zone = await ShippingZone.findByIdAndUpdate(id, { isActive: false }, { new: true });
+  const zone = await ShippingZone.findByIdAndUpdate(
+    id,
+    { isActive: false },
+    { returnDocument: 'after' },
+  );
   if (!zone) throw new AppError('Shipping zone not found.', StatusCodes.NOT_FOUND);
   logger.info('Shipping zone deactivated', { id, name: zone.name });
   return zone;

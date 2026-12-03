@@ -54,7 +54,7 @@ async function createReturnRequest(userId, { orderId, items }) {
           $set: { orderStatus: 'return_requested' },
           $push: { statusHistory: { status: 'return_requested', note: 'Customer requested return', updatedAt: new Date() } },
         },
-        { session, new: true, runValidators: true },
+        { session, returnDocument: 'after', runValidators: true },
       );
       if (!moved) throw new AppError('Order status changed; refresh and try again.', StatusCodes.CONFLICT);
       [created] = await Return.create([{ order: orderId, user: userId, items: snapshots }], { session });
@@ -125,7 +125,7 @@ async function updateReturnStatus(returnId, { status, adminNotes, refundAmount, 
           ...(refundAmount !== undefined ? { refundAmount } : {}),
           ...(refundMethod !== undefined ? { refundMethod } : {}),
         } },
-        { session, new: true, runValidators: true },
+        { session, returnDocument: 'after', runValidators: true },
       );
       if (!updated) throw new AppError('Return status changed; refresh and try again.', StatusCodes.CONFLICT);
 
@@ -133,14 +133,14 @@ async function updateReturnStatus(returnId, { status, adminNotes, refundAmount, 
         const restored = await Order.findOneAndUpdate(
           { _id: order._id, orderStatus: 'return_requested' },
           { $set: { orderStatus: 'delivered' }, $push: { statusHistory: { status: 'delivered', note: 'Return request rejected', updatedBy: adminId, updatedAt: new Date() } } },
-          { session, new: true, runValidators: true },
+          { session, returnDocument: 'after', runValidators: true },
         );
         if (!restored) throw new AppError('Order status changed; refresh and try again.', StatusCodes.CONFLICT);
       } else if (status === 'approved' || status === 'completed') {
         const returnedOrder = await Order.findOneAndUpdate(
           { _id: order._id, orderStatus: status === 'approved' ? 'return_requested' : 'returned' },
           { $set: { orderStatus: 'returned' }, $push: { statusHistory: { status: 'returned', note: `Return ${status} by admin`, updatedBy: adminId, updatedAt: new Date() } } },
-          { session, new: true, runValidators: true },
+          { session, returnDocument: 'after', runValidators: true },
         );
         if (!returnedOrder) throw new AppError('Order status changed; refresh and try again.', StatusCodes.CONFLICT);
         if (!current.inventoryRestockedAt) {
@@ -149,7 +149,7 @@ async function updateReturnStatus(returnId, { status, adminNotes, refundAmount, 
             const variant = await ProductVariant.findOneAndUpdate(
               { _id: variantId },
               { $inc: { stock: item.quantity } },
-              { session, new: true, runValidators: true },
+              { session, returnDocument: 'after', runValidators: true },
             );
             if (!variant) throw new AppError(`Variant ${item.orderItem.sku || variantId} no longer exists`, StatusCodes.CONFLICT);
             await InventoryLog.create([{

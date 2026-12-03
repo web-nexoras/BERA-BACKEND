@@ -1,9 +1,9 @@
 'use strict';
 
+const { StatusCodes } = require('http-status-codes');
 const asyncHandler = require('../../utils/asyncHandler');
 const orderService = require('./order.service');
 const { successResponse, paginatedResponse } = require('../../utils/apiResponse');
-const { StatusCodes } = require('http-status-codes');
 
 const checkout = asyncHandler(async (req, res) => {
   const userId = req.user ? (req.user._id || req.user.id) : null;
@@ -32,16 +32,16 @@ const getAllOrders = asyncHandler(async (req, res) => {
 });
 
 const getOrderById = asyncHandler(async (req, res) => {
-  const order = await orderService.getAdminOrders({ search: '' });
-  const o = await require('./order.model').findById(req.params.orderId)
-    .populate('user', 'name email phone').lean();
-  if (!o) return res.status(404).json({ success: false, message: 'Order not found' });
-  return successResponse(res, 'Order retrieved', o);
+  const order = await orderService.getAdminOrderById(req.params.orderId);
+  return successResponse(res, 'Order retrieved', order);
 });
 
 const updateOrderStatus = asyncHandler(async (req, res) => {
   const order = await orderService.updateOrderStatus(
-    req.params.orderId, req.body.status, req.body.note, req.user.id,
+    req.params.orderId,
+    req.body.status,
+    req.body.note,
+    req.user.id,
   );
   return successResponse(res, 'Order status updated', order);
 });
@@ -51,11 +51,20 @@ const generateInvoice = asyncHandler(async (req, res) => {
   return successResponse(res, 'Invoice generated', invoice);
 });
 
-
 const trackOrder = asyncHandler(async (req, res) => {
   const { orderNumber, phone, email } = req.query;
   const data = await orderService.trackOrder(orderNumber, phone, email);
   return successResponse(res, 'Order tracked successfully', data);
 });
 
-module.exports = { checkout, getMyOrders, getMyOrderById, cancelMyOrder, getAllOrders, getOrderById, updateOrderStatus, generateInvoice, trackOrder };
+module.exports = {
+  checkout,
+  getMyOrders,
+  getMyOrderById,
+  cancelMyOrder,
+  getAllOrders,
+  getOrderById,
+  updateOrderStatus,
+  generateInvoice,
+  trackOrder,
+};

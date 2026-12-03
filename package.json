@@ -10,7 +10,8 @@
     "test:zod-compat": "node --test test/zod4-compat.test.js",
     "start:prod": "node scripts/start-prod.js",
     "db:sync-cart-indexes": "node scripts/sync-cart-indexes.js",
-    "create-admin": "node scripts/create-admin.js"
+    "create-admin": "node scripts/create-admin.js",
+    "email:check": "node scripts/check-email.js"
   },
   "keywords": [
     "fashion",

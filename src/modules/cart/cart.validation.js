@@ -1,28 +1,18 @@
 'use strict';
 
 const { z } = require('zod');
+const { objectId, requiredNumber } = require('../../utils/validation');
 
-const objectId = z
-  .string({ error: 'ID is required' })
-  .length(24, 'Must be a valid 24-character ObjectId')
-  .regex(/^[a-f\d]{24}$/i, 'Must be a valid ObjectId');
+const itemQuantity = requiredNumber('Quantity', { int: true, positive: true, max: 100 });
 
 const addToCartSchema = z.object({
-  productId: objectId,
-  variantId: objectId,
-  quantity: z
-    .number({ error: (issue) => issue.input === undefined ? 'Quantity is required' : 'Quantity must be a number' })
-    .int('Quantity must be an integer')
-    .positive('Quantity must be a positive integer')
-    .max(100, 'Maximum quantity per item is 100'),
+  productId: objectId('productId'),
+  variantId: objectId('variantId'),
+  quantity: itemQuantity,
 });
 
 const updateCartItemSchema = z.object({
-  quantity: z
-    .number({ error: (issue) => issue.input === undefined ? 'Quantity is required' : 'Quantity must be a number' })
-    .int('Quantity must be an integer')
-    .positive('Quantity must be a positive integer')
-    .max(100, 'Maximum quantity per item is 100'),
+  quantity: itemQuantity,
 });
 
 const applyCouponSchema = z.object({
@@ -35,7 +25,7 @@ const applyCouponSchema = z.object({
 });
 
 const removeCartItemSchema = z.object({
-  variantId: objectId,
+  variantId: objectId('variantId'),
 });
 
 module.exports = {

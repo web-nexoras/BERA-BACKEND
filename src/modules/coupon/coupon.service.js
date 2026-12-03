@@ -45,7 +45,7 @@ async function updateCoupon(id, data) {
   if (resultingType === 'percentage' && resultingValue > 100) {
     throw new AppError('Percentage value cannot exceed 100', StatusCodes.BAD_REQUEST);
   }
-  const coupon = await Coupon.findByIdAndUpdate(id, data, { new: true, runValidators: true });
+  const coupon = await Coupon.findByIdAndUpdate(id, data, { returnDocument: 'after', runValidators: true });
   if (!coupon) throw new AppError('Coupon not found', StatusCodes.NOT_FOUND);
   return coupon;
 }
@@ -94,7 +94,7 @@ async function validateCoupon(code, userId, orderAmount, items = []) {
     throw new AppError('You have already used this coupon', StatusCodes.BAD_REQUEST);
   }
   if (orderAmount < (coupon.minimumOrderAmount || 0)) {
-    throw new AppError(`Minimum order amount for this coupon is à§³${coupon.minimumOrderAmount}`, StatusCodes.BAD_REQUEST);
+    throw new AppError(`Minimum order amount for this coupon is ৳${coupon.minimumOrderAmount}`, StatusCodes.BAD_REQUEST);
   }
   if (coupon.isFirstOrderOnly) {
     const existingOrder = await Order.findOne({ user: userId, orderStatus: { $ne: 'cancelled' } });
@@ -118,7 +118,7 @@ async function markCouponUsed(couponId, userId, session) {
       usedBy: { $ne: userId },
     },
     { $inc: { usedCount: 1 }, $addToSet: { usedBy: userId } },
-    { session, new: true },
+    { session, returnDocument: 'after' },
   );
 }
 module.exports = { getCoupons, getCouponById, createCoupon, updateCoupon, deleteCoupon, validateCoupon, markCouponUsed, calculateDiscount };

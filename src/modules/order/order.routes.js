@@ -1,25 +1,55 @@
 'use strict';
 
 const express = require('express');
-const router = express.Router();
 const orderController = require('./order.controller');
 const { authenticate, optionalAuth, attachSession } = require('../../middlewares/authMiddleware');
 const { isAdmin } = require('../../middlewares/adminMiddleware');
 const { validateBody, validateParams, validateQuery } = require('../../middlewares/validateMiddleware');
-const { checkoutSchema, updateOrderStatusSchema, cancelOrderSchema, orderIdParamSchema: orderIdSchema, trackOrderQuerySchema } = require('./order.validation');
+const {
+  checkoutSchema,
+  updateOrderStatusSchema,
+  cancelOrderSchema,
+  orderQuerySchema,
+  orderIdParamSchema,
+  trackOrderQuerySchema,
+} = require('./order.validation');
 
-// Public order tracking (guest-friendly).
+const router = express.Router();
+
+// Public guest-friendly order tracking
 router.get('/track', validateQuery(trackOrderQuerySchema), orderController.trackOrder);
 
+// Checkout (logged-in customer or guest session)
 router.post('/checkout', optionalAuth, attachSession, validateBody(checkoutSchema), orderController.checkout);
 
-router.get('/', authenticate, orderController.getMyOrders);
-router.get('/my/:orderId', authenticate, validateParams(orderIdSchema), orderController.getMyOrderById);
-router.post('/:orderId/cancel', authenticate, validateParams(orderIdSchema), validateBody(cancelOrderSchema), orderController.cancelMyOrder);
+// Customer routes
+router.get('/', authenticate, validateQuery(orderQuerySchema), orderController.getMyOrders);
+router.get('/my/:orderId', authenticate, validateParams(orderIdParamSchema), orderController.getMyOrderById);
+router.post(
+  '/:orderId/cancel',
+  authenticate,
+  validateParams(orderIdParamSchema),
+  validateBody(cancelOrderSchema),
+  orderController.cancelMyOrder,
+);
 
-router.get('/admin/all', authenticate, isAdmin, orderController.getAllOrders);
-router.get('/admin/:orderId', authenticate, isAdmin, validateParams(orderIdSchema), orderController.getOrderById);
-router.put('/admin/:orderId/status', authenticate, isAdmin, validateParams(orderIdSchema), validateBody(updateOrderStatusSchema), orderController.updateOrderStatus);
-router.get('/admin/:orderId/invoice', authenticate, isAdmin, validateParams(orderIdSchema), orderController.generateInvoice);
+// Admin routes
+router.get('/admin/all', authenticate, isAdmin, validateQuery(orderQuerySchema), orderController.getAllOrders);
+router.get('/admin/:orderId', authenticate, isAdmin, validateParams(orderIdParamSchema), orderController.getOrderById);
+router.put(
+  '/admin/:orderId/status',
+  authenticate,
+  isAdmin,
+  validateParams(orderIdParamSchema),
+  validateBody(updateOrderStatusSchema),
+  orderController.updateOrderStatus,
+);
+router.get(
+  '/admin/:orderId/invoice',
+  authenticate,
+  isAdmin,
+  validateParams(orderIdParamSchema),
+  orderController.generateInvoice,
+);
 
 module.exports = router;

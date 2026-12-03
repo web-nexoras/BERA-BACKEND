@@ -19,6 +19,11 @@ async function acquireLock() {
   } catch { return true; }
 }
 
+async function releaseLock() {
+  if (!isAvailable()) return;
+  try { await redisClient.del(LOCK_KEY); } catch {}
+}
+
 async function runOrderCleanup() {
   const acquired = await acquireLock();
   if (!acquired) {
@@ -67,7 +72,7 @@ async function runOrderCleanup() {
                 },
               },
             },
-            { session, new: true },
+            { session, returnDocument: 'after' },
           );
 
           if (!cancelledOrder) {
@@ -95,6 +100,8 @@ async function runOrderCleanup() {
     logger.info(`[orderCleanup] Completed — cancelled ${cancelled} order(s) in ${Date.now() - startTime}ms`);
   } catch (err) {
     logger.error('[orderCleanup] Job failed', { error: err.message });
+  } finally {
+    await releaseLock();
   }
 }
 

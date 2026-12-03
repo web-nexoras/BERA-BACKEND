@@ -132,7 +132,11 @@ async function applyCoupon(userId, sessionId, code) {
 }
 
 async function removeCoupon(userId, sessionId) {
-  const cart = await Cart.findOneAndUpdate(ownerQuery(userId, sessionId), { appliedCoupon: null }, { new: true });
+  const cart = await Cart.findOneAndUpdate(
+    ownerQuery(userId, sessionId),
+    { appliedCoupon: null },
+    { returnDocument: 'after' },
+  );
   if (!cart) throw new AppError('Cart not found', StatusCodes.NOT_FOUND);
   return { cart, totals: cart.getTotals() };
 }

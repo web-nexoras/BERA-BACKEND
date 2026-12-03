@@ -154,7 +154,9 @@ async function getCustomers(query = {}) {
 
   const filter = { role: 'customer' };
   if (query.search) filter.$or = [{ name: { $regex: query.search, $options: 'i' } }, { email: { $regex: query.search, $options: 'i' } }];
-  if (query.isBlocked !== undefined) filter.isBlocked = query.isBlocked === 'true';
+  if (query.isBlocked !== undefined) {
+    filter.isBlocked = query.isBlocked === true || query.isBlocked === 'true';
+  }
 
   const [customers, total] = await Promise.all([
     User.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
@@ -179,14 +181,18 @@ async function blockCustomer(id, adminId) {
   const user = await User.findOneAndUpdate(
     { _id: id, role: 'customer' },
     { $set: { isBlocked: true, refreshTokens: [] } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!user) throw new AppError('Customer not found', StatusCodes.NOT_FOUND);
   return user;
 }
 
 async function unblockCustomer(id) {
-  const user = await User.findOneAndUpdate({ _id: id, role: 'customer' }, { isBlocked: false }, { new: true });
+  const user = await User.findOneAndUpdate(
+    { _id: id, role: 'customer' },
+    { isBlocked: false },
+    { returnDocument: 'after' },
+  );
   if (!user) throw new AppError('Customer not found', StatusCodes.NOT_FOUND);
   return user;
 }

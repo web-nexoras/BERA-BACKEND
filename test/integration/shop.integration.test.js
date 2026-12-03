@@ -14,6 +14,7 @@ process.env.SSLCOMMERZ_STORE_PASS = 'test-store-pass';
 process.env.SSLCOMMERZ_IS_LIVE = 'false';
 process.env.SWAGGER_ENABLED = 'false';
 process.env.FRONTEND_URL = 'http://localhost:3000';
+process.env.REDIS_URL = '';
 process.env.REDIS_HOST = '127.0.0.1';
 process.env.REDIS_PORT = '1';
 
@@ -23,8 +24,21 @@ const { before, beforeEach, after, test } = require('node:test');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 const axios = require('axios');
+const nodemailer = require('nodemailer');
 const request = require('supertest');
 const { MongoMemoryReplSet } = require('mongodb-memory-server');
+
+const sentEmails = [];
+let shouldFailEmailSend = false;
+nodemailer.createTransport = () => ({
+  verify: async () => true,
+  sendMail: async (mail) => {
+    if (shouldFailEmailSend) throw new Error('Simulated SMTP outage');
+    sentEmails.push(mail);
+    return { messageId: `mock-${sentEmails.length}` };
+  },
+});
+
 const env = require('../../src/config/env');
 const app = require('../../src/app');
 const User = require('../../src/modules/auth/auth.model');
@@ -71,6 +85,8 @@ beforeEach(async () => {
   ]);
   settingsService.invalidateSettingsCache();
   validationPayload = null;
+  sentEmails.length = 0;
+  shouldFailEmailSend = false;
 });
 
 after(async () => {
@@ -100,7 +116,7 @@ async function putCart({ user = null, sessionId = null, product, variant, quanti
   return Cart.findOneAndUpdate(
     owner,
     { $set: { items: [{ product: product._id, variant: variant._id, quantity, price: variant.price, name: product.name }] }, $setOnInsert: { user: user?._id || null, sessionId: user ? null : sessionId } },
-    { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true },
   );
 }
 function checkoutBody(paymentMethod, email = 'buyer@example.test') {
@@ -252,4 +268,55 @@ test('wishlist move-to-cart moves item only after successful cart addition', asy
   assert.equal(cart.items[0].quantity, 2);
   const wishlist = await Wishlist.findOne({ user: user._id });
   assert.equal(wishlist.items.length, 0);
+});
+
+test('signup sends 6-digit OTP email, verifies OTP, and rolls back if email delivery fails', async () => {
+  shouldFailEmailSend = true;
+  const failedSignup = await request(app).post('/api/v1/auth/register').send({
+    name: 'Test Customer',
+    email: 'otp-customer@example.test',
+    password: 'Password@123',
+    phone: '01712345678',
+  });
+  assert.equal(failedSignup.status, 502);
+  assert.equal(await User.findOne({ email: 'otp-customer@example.test' }), null);
+
+  shouldFailEmailSend = false;
+  const signup = await request(app).post('/api/v1/auth/register').send({
+    name: 'Test Customer',
+    email: 'otp-customer@example.test',
+    password: 'Password@123',
+    phone: '01712345678',
+  });
+  assert.equal(signup.status, 201, JSON.stringify(signup.body));
+  assert.equal(sentEmails.length, 1);
+
+  const otpMatch = sentEmails[0].text.match(/\b(\d{6})\b/);
+  assert.ok(otpMatch, `Expected 6-digit OTP in email text: ${sentEmails[0].text}`);
+
+  const verified = await request(app).post('/api/v1/auth/verify-otp').send({
+    email: 'otp-customer@example.test',
+    otp: otpMatch[1],
+  });
+  assert.equal(verified.status, 200, JSON.stringify(verified.body));
+  assert.equal(verified.body.data.user.isEmailVerified, true);
+});
+
+test('admin order invoice and shipping zone validation work properly', async () => {
+  const admin = await makeUser('admin');
+  const customer = await makeUser('customer');
+  const { product, variant } = await makeCatalog({ price: 250, stock: 5 });
+  await putCart({ user: customer, product, variant, quantity: 2 });
+
+  const checkout = await request(app).post('/api/v1/orders/checkout').set('Authorization', bearer(customer)).send(checkoutBody('cod'));
+  assert.equal(checkout.status, 201, JSON.stringify(checkout.body));
+  const orderId = checkout.body.data.order._id;
+
+  const invoice = await request(app).get(`/api/v1/orders/admin/${orderId}/invoice`).set('Authorization', bearer(admin));
+  assert.equal(invoice.status, 200, JSON.stringify(invoice.body));
+  assert.equal(invoice.body.data.order.orderNumber, checkout.body.data.order.orderNumber);
+
+  const invalidZone = await request(app).post('/api/v1/shipping/zones').set('Authorization', bearer(admin)).send({ name: 'A' });
+  assert.equal(invalidZone.status, 400);
+  assert.equal(invalidZone.body.message, 'Validation failed');
 });

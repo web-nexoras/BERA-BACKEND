@@ -204,7 +204,11 @@ async function updateProduct(id, data) {
 }
 
 async function deleteProduct(id) {
-  const product = await Product.findOneAndUpdate({ _id: id, isDeleted: false }, { isDeleted: true, status: 'inactive' }, { new: true });
+  const product = await Product.findOneAndUpdate(
+    { _id: id, isDeleted: false },
+    { isDeleted: true, status: 'inactive' },
+    { returnDocument: 'after' },
+  );
   if (!product) throw new AppError('Product not found', StatusCodes.NOT_FOUND);
   logger.info('Product soft-deleted', { id });
   await del(`product:${id}`);
@@ -239,7 +243,11 @@ async function addVariants(productId, variants, adminId) {
 
 async function updateVariant(productId, variantId, data) {
   const { stock: _ignoredStock, product: _ignoredProduct, ...allowedChanges } = data;
-  const variant = await ProductVariant.findOneAndUpdate({ _id: variantId, product: productId }, { $set: allowedChanges }, { new: true, runValidators: true });
+  const variant = await ProductVariant.findOneAndUpdate(
+    { _id: variantId, product: productId },
+    { $set: allowedChanges },
+    { returnDocument: 'after', runValidators: true },
+  );
   if (!variant) throw new AppError('Variant not found', StatusCodes.NOT_FOUND);
   await del(`product:${productId}`);
   return variant;

@@ -7,7 +7,7 @@ const authService = require('./auth.service');
 
 const register = asyncHandler(async (req, res) => {
   const user = await authService.register(req.body);
-  return createdResponse(res, 'Account created. Please verify your email.', { user });
+  return createdResponse(res, 'Account created. Please check your email for the 6-digit verification code.', { user });
 });
 
 const login = asyncHandler(async (req, res) => {
@@ -28,7 +28,7 @@ const verifyEmailOtp = asyncHandler(async (req, res) => {
 
 const resendVerificationEmail = asyncHandler(async (req, res) => {
   await authService.resendVerificationEmail(req.body.email);
-  return successResponse(res, 'If that email exists and is not verified, a verification link has been sent.');
+  return successResponse(res, 'If that email exists and is not verified, a verification code has been sent.');
 });
 
 const forgotPassword = asyncHandler(async (req, res) => {
@@ -42,15 +42,17 @@ const resetPassword = asyncHandler(async (req, res) => {
 });
 
 const refreshToken = asyncHandler(async (req, res) => {
-  const raw = req.body.refreshToken || req.cookies?.refreshToken;
-  if (!raw) return errorResponse(res, 'Refresh token is required.', StatusCodes.BAD_REQUEST);
-  const tokens = await authService.refreshAccessToken(raw);
+  const rawToken = req.body.refreshToken || req.cookies?.refreshToken;
+  if (!rawToken) {
+    return errorResponse(res, 'Refresh token is required.', StatusCodes.BAD_REQUEST);
+  }
+  const tokens = await authService.refreshAccessToken(rawToken);
   return successResponse(res, 'Token refreshed.', tokens);
 });
 
 const logout = asyncHandler(async (req, res) => {
-  const raw = req.body.refreshToken || req.cookies?.refreshToken;
-  await authService.logout(req.user._id.toString(), raw);
+  const rawToken = req.body.refreshToken || req.cookies?.refreshToken;
+  await authService.logout(req.user._id.toString(), rawToken);
   return successResponse(res, 'Logged out successfully.');
 });
 
@@ -60,4 +62,15 @@ const changePassword = asyncHandler(async (req, res) => {
   return successResponse(res, 'Password changed. Please log in again.');
 });
 
-module.exports = { register, login, verifyEmail, verifyEmailOtp, resendVerificationEmail, forgotPassword, resetPassword, refreshToken, logout, changePassword };
+module.exports = {
+  register,
+  login,
+  verifyEmail,
+  verifyEmailOtp,
+  resendVerificationEmail,
+  forgotPassword,
+  resetPassword,
+  refreshToken,
+  logout,
+  changePassword,
+};

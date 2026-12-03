@@ -13,7 +13,11 @@ async function getProfile(userId) {
 }
 
 async function updateProfile(userId, data) {
-  const user = await User.findByIdAndUpdate(userId, data, { new: true, runValidators: true });
+  const user = await User.findByIdAndUpdate(
+    userId,
+    data,
+    { returnDocument: 'after', runValidators: true },
+  );
   if (!user) throw new AppError('User not found', StatusCodes.NOT_FOUND);
   return user;
 }
@@ -37,7 +41,7 @@ async function updateAddress(userId, addressId, data) {
   const address = await Address.findOneAndUpdate(
     { _id: addressId, user: userId },
     data,
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   );
   if (!address) throw new AppError('Address not found', StatusCodes.NOT_FOUND);
   return address;
@@ -53,7 +57,7 @@ async function setDefaultAddress(userId, addressId) {
   const address = await Address.findOneAndUpdate(
     { _id: addressId, user: userId },
     { isDefault: true },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!address) throw new AppError('Address not found', StatusCodes.NOT_FOUND);
   return address;
