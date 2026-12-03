@@ -29,14 +29,17 @@ async function register(data) {
   if (existing) throw new AppError('Email already registered.', StatusCodes.CONFLICT);
 
   const user = await User.create({ name, email, password, phone });
-  const rawToken = user.createEmailVerificationToken();
+  const otp = user.createEmailVerificationOtp();
   await user.save({ validateBeforeSave: false });
 
   try {
-    const url = `${env.FRONTEND_URL}/verify-email/${rawToken}`;
-    await emailService.sendVerificationEmail(user, url);
+    await emailService.sendVerificationOtpEmail(user, otp);
   } catch (e) {
     logger.error('Verification email failed', { error: e.message });
+    throw new AppError(
+      'Account created, but verification email could not be sent. Please try the resend verification endpoint.',
+      StatusCodes.BAD_GATEWAY,
+    );
   }
 
   return user.toJSON();
@@ -78,17 +81,40 @@ async function verifyEmail(rawToken) {
   return user.toJSON();
 }
 
+async function verifyEmailOtp(email, otp) {
+  const hashed = hashToken(otp);
+  const user = await User.findOne({
+    email: email.toLowerCase().trim(),
+    emailVerificationToken: hashed,
+    emailVerificationTokenExpires: { $gt: Date.now() },
+  }).select('+emailVerificationToken +emailVerificationTokenExpires');
+
+  if (!user) throw new AppError('Verification code is invalid or expired.', StatusCodes.BAD_REQUEST);
+
+  user.isEmailVerified = true;
+  user.emailVerificationToken = undefined;
+  user.emailVerificationTokenExpires = undefined;
+  await user.save({ validateBeforeSave: false });
+
+  try { await emailService.sendWelcomeEmail(user); } catch (e) { logger.error('Welcome email failed', { error: e.message }); }
+
+  return user.toJSON();
+}
+
 async function resendVerificationEmail(email) {
   const user = await User.findByEmail(email);
   if (!user || user.isEmailVerified) return;
 
-  const rawToken = user.createEmailVerificationToken();
+  const otp = user.createEmailVerificationOtp();
   await user.save({ validateBeforeSave: false });
   try {
-    const url = `${env.FRONTEND_URL}/verify-email/${rawToken}`;
-    await emailService.sendVerificationEmail(user, url);
+    await emailService.sendVerificationOtpEmail(user, otp);
   } catch (err) {
     logger.error('Verification email resend failed', { error: err.message });
+    throw new AppError(
+      'Verification email could not be sent. Please try again later.',
+      StatusCodes.BAD_GATEWAY,
+    );
   }
 }
 
@@ -174,4 +200,4 @@ async function changePassword(userId, currentPassword, newPassword) {
   return user.toJSON();
 }
 
-module.exports = { register, login, verifyEmail, resendVerificationEmail, forgotPassword, resetPassword, refreshAccessToken, logout, changePassword };
+module.exports = { register, login, verifyEmail, verifyEmailOtp, resendVerificationEmail, forgotPassword, resetPassword, refreshAccessToken, logout, changePassword };

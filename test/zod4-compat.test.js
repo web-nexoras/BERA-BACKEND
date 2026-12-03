@@ -23,6 +23,7 @@ test('missing SSLCOMMERZ_IS_LIVE defaults to boolean false in the parsed env con
     CLOUDINARY_API_KEY: 'test-key',
     CLOUDINARY_API_SECRET: 'test-secret',
     BREVO_API_KEY: 'test-brevo-key',
+    MAIL_FROM: 'sender@example.com',
     SSLCOMMERZ_STORE_ID: 'test-store',
     SSLCOMMERZ_STORE_PASS: 'test-pass',
   };
@@ -48,6 +49,7 @@ test('legacy environment names are accepted by the env config', (t) => {
     API_KEY: 'test-key',
     API_SECRET: 'test-secret',
     BREVO_API_KEY: 'test-brevo-key',
+    MAIL_FROM: 'sender@example.com',
     SSL_STORE_ID: 'test-store',
     SSL_STORE_PASSWORD: 'test-pass',
   };

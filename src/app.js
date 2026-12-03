@@ -94,6 +94,7 @@ app.use('/api/v1/auth/forgot-password', authLimiter);
 app.use('/api/v1/auth/reset-password', authLimiter);
 app.use('/api/v1/auth/refresh-token', authLimiter);
 app.use('/api/v1/auth/verify-email', verificationLimiter);
+app.use('/api/v1/auth/verify-otp', verificationLimiter);
 app.use('/api/v1/auth/resend-verification', verificationLimiter);
 app.use('/api/v1/orders/track', orderTrackingLimiter);
 

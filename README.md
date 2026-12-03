@@ -20,7 +20,7 @@ REST API backend for the BERA FASHION e-commerce platform. It provides customer 
 
 ## Features
 
-- Registration, login, email verification, password reset/change, JWT access and refresh tokens.
+- Registration sends a 6-digit email verification code; login, email verification, password reset/change, and JWT access and refresh tokens.
 - Customer profiles and delivery address book.
 - Product catalogue with categories, brands, variants, images, search/filtering, featured items, new arrivals, and best sellers.
 - Guest and signed-in shopping carts, coupon application, and wishlist management.
@@ -73,7 +73,7 @@ The application loads `.env` from the project working directory and validates co
 | `REDIS_URL` or `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Redis connection settings. `REDIS_URL` takes precedence when set. |
 | `REDIS_CACHE_TTL_PRODUCTS`, `REDIS_CACHE_TTL_CATEGORIES`, `REDIS_CACHE_TTL_FEATURED`, `REDIS_CACHE_TTL_BESTSELLERS` | Cache durations in seconds. |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Required Cloudinary credentials for image uploads. |
-| `BREVO_API_KEY`, `EMAIL_FROM_NAME`, `EMAIL_FROM_ADDRESS`, `EMAIL_SUPPORT_ADDRESS` | Email delivery credentials and sender addresses. `BREVO_API_KEY` is required. |
+| `BREVO_API_KEY`, `MAIL_FROM` | Brevo API key and sender email address. Both are required for email delivery; verify the sender address in Brevo. |
 | `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASS`, `SSLCOMMERZ_IS_LIVE` | Payment gateway credentials and sandbox/live selection. Store credentials are required at startup. |
 | `SSLCOMMERZ_SUCCESS_URL`, `SSLCOMMERZ_FAIL_URL`, `SSLCOMMERZ_CANCEL_URL`, `SSLCOMMERZ_IPN_URL` | Payment callback URLs. Set these to publicly reachable HTTPS endpoints in deployed environments. |
 | `CORS_ORIGINS` | Comma-separated allowlist of frontend origins. Requests without an Origin header are allowed. |

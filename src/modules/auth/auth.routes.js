@@ -13,6 +13,7 @@ const {
   resetPasswordParamsSchema,
   resetPasswordSchema,
   verifyEmailSchema,
+  verifyEmailOtpSchema,
   changePasswordSchema,
   refreshTokenSchema,
   logoutSchema,
@@ -24,6 +25,7 @@ router.post('/register', validateBody(registerSchema), authController.register);
 router.post('/login', validateBody(loginSchema), authController.login);
 
 router.post('/resend-verification', validateBody(resendVerificationSchema), authController.resendVerificationEmail);
+router.post('/verify-otp', validateBody(verifyEmailOtpSchema), authController.verifyEmailOtp);
 
 router.get(
   '/verify-email/:token',

@@ -14,7 +14,7 @@ async function sendEmail({ to, subject, html, text }) {
     await axios.post(
       BREVO_API_URL,
       {
-        sender: { name: env.EMAIL_FROM_NAME, email: env.EMAIL_FROM_ADDRESS },
+        sender: { name: 'BERA Fashions', email: env.MAIL_FROM },
         to: [{ email: to.email || to, name: to.name || '' }],
         subject,
         htmlContent: html,
@@ -40,6 +40,22 @@ async function sendVerificationEmail(user, verificationUrl) {
         <p>Please verify your email address to get started:</p>
         <a href="${escapeHtml(verificationUrl)}" style="background:#000;color:#fff;padding:12px 24px;text-decoration:none;border-radius:4px;display:inline-block">Verify Email</a>
         <p style="margin-top:16px;color:#666">Link expires in ${expiryHours} hour${expiryHours === 1 ? '' : 's'}. If you didn't create an account, ignore this email.</p>
+      </div>`,
+  });
+}
+
+async function sendVerificationOtpEmail(user, otp) {
+  const expiryMinutes = env.OTP_EXPIRES_IN_MINUTES || 10;
+  await sendEmail({
+    to: { email: user.email, name: user.name },
+    subject: 'Your BERA FASHION verification code',
+    text: `Your email verification code is ${otp}. It expires in ${expiryMinutes} minutes.`,
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto">
+        <h2>Verify your BERA FASHION account</h2>
+        <p>Hi ${escapeHtml(user.name)}, use this code to verify your email:</p>
+        <p style="font-size:32px;font-weight:bold;letter-spacing:8px">${escapeHtml(otp)}</p>
+        <p>This code expires in ${expiryMinutes} minutes.</p>
       </div>`,
   });
 }
@@ -140,6 +156,6 @@ async function sendDailyReportEmail(adminEmail, reportData) {
 }
 
 module.exports = {
-  sendEmail, sendVerificationEmail, sendPasswordResetEmail, sendWelcomeEmail,
+  sendEmail, sendVerificationEmail, sendVerificationOtpEmail, sendPasswordResetEmail, sendWelcomeEmail,
   sendOrderConfirmationEmail, sendLowStockAlertEmail, sendDailyReportEmail,
 };

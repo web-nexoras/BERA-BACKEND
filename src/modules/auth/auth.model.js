@@ -101,6 +101,18 @@ userSchema.methods.createEmailVerificationToken = function () {
   return raw;
 };
 
+userSchema.methods.createEmailVerificationOtp = function () {
+  const otp = crypto.randomInt(100000, 1000000).toString();
+  this.emailVerificationToken = crypto
+    .createHash("sha256")
+    .update(otp)
+    .digest("hex");
+  this.emailVerificationTokenExpires = new Date(
+    Date.now() + (env.OTP_EXPIRES_IN_MINUTES || 10) * 60 * 1000,
+  );
+  return otp;
+};
+
 userSchema.statics.findByEmail = function (email) {
   return this.findOne({ email: email.toLowerCase().trim() });
 };

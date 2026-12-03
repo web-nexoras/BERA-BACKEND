@@ -289,6 +289,17 @@ const swaggerSpec = {
         responses: { 200: { description: 'Email verified successfully' }, 400: { description: 'Invalid or expired token' } },
       },
     },
+    '/auth/verify-otp': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Verify email with the 6-digit code sent after registration',
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['email', 'otp'], properties: { email: { type: 'string', format: 'email' }, otp: { type: 'string', pattern: '^\\d{6}$' } } } } },
+        },
+        responses: { 200: { description: 'Email verified successfully' }, 400: { description: 'Invalid or expired code' } },
+      },
+    },
     '/auth/forgot-password': {
       post: {
         tags: ['Auth'],

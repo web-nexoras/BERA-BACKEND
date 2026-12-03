@@ -70,6 +70,11 @@ const verifyEmailSchema = z.object({
     .min(1, 'Verification token is required'),
 });
 
+const verifyEmailOtpSchema = z.object({
+  email: emailField,
+  otp: z.string().regex(/^\d{6}$/, 'Verification code must be 6 digits'),
+});
+
 
 const changePasswordSchema = z
   .object({
@@ -105,6 +110,7 @@ module.exports = {
   resetPasswordParamsSchema,
   resetPasswordSchema,
   verifyEmailSchema,
+  verifyEmailOtpSchema,
   changePasswordSchema,
   refreshTokenSchema,
   logoutSchema,

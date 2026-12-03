@@ -14,7 +14,6 @@ const aliases = {
   CLOUDINARY_CLOUD_NAME: ['CLOUD_NAME'],
   CLOUDINARY_API_KEY: ['API_KEY'],
   CLOUDINARY_API_SECRET: ['API_SECRET'],
-  EMAIL_FROM_ADDRESS: ['EMAIL_USER'],
   SSLCOMMERZ_STORE_ID: ['SSL_STORE_ID'],
   SSLCOMMERZ_STORE_PASS: ['SSL_STORE_PASSWORD'],
   SSLCOMMERZ_IS_LIVE: ['SSL_IS_LIVE'],
@@ -73,8 +72,7 @@ const envSchema = z.object({
   CLOUDINARY_API_SECRET: z.string().min(1, 'CLOUDINARY_API_SECRET is required'),
 
   BREVO_API_KEY: z.string().min(1, 'BREVO_API_KEY is required'),
-  EMAIL_FROM_NAME: z.string().default('BERA Fashions'),
-  EMAIL_FROM_ADDRESS: z.string().email().default('webnexoras.bd@gmail.com'),
+  MAIL_FROM: z.string().min(1, 'MAIL_FROM is required'),
   EMAIL_SUPPORT_ADDRESS: z
     .string()
     .email()
