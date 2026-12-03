@@ -7,10 +7,10 @@ const brandController = require('./brand.controller');
 const { authenticate, optionalAuth } = require('../../middlewares/authMiddleware');
 const { isAdmin } = require('../../middlewares/adminMiddleware');
 const { validateBody, validateParams, validateQuery } = require('../../middlewares/validateMiddleware');
-const { createBrandSchema, updateBrandSchema, brandIdSchema, brandQuerySchema } = require('./brand.validation');
+const { createBrandSchema, updateBrandSchema, brandIdSchema, brandIdOrSlugSchema, brandQuerySchema } = require('./brand.validation');
 
 router.get('/', optionalAuth, validateQuery(brandQuerySchema), brandController.getBrands);
-router.get('/:id', validateParams(brandIdSchema), brandController.getBrandById);
+router.get('/:id', validateParams(brandIdOrSlugSchema), brandController.getBrandById);
 
 router.post('/', authenticate, isAdmin, validateBody(createBrandSchema), brandController.createBrand);
 router.put('/:id', authenticate, isAdmin, validateParams(brandIdSchema), validateBody(updateBrandSchema), brandController.updateBrand);

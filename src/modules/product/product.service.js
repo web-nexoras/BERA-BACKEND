@@ -3,6 +3,8 @@
 const { StatusCodes } = require('http-status-codes');
 const Product = require('./product.model');
 const ProductVariant = require('../variant/variant.model');
+const Category = require('../category/category.model');
+const Brand = require('../brand/brand.model');
 const Cart = require('../cart/cart.model');
 const Order = require('../order/order.model');
 const InventoryLog = require('../inventory/inventory.model');
@@ -11,14 +13,34 @@ const { uploadImage, deleteImage } = require('../../config/cloudinary');
 const env = require('../../config/env');
 const AppError = require('../../utils/AppError');
 const logger = require('../../utils/logger');
-const { calculatePagination, getSkip } = require('../../utils/helpers');
+const { calculatePagination, getSkip, isValidObjectId } = require('../../utils/helpers');
 
 const CACHE_TTL = env.REDIS_CACHE_TTL_PRODUCTS;
 const FEATURED_TTL = env.REDIS_CACHE_TTL_FEATURED;
 const BESTSELLERS_TTL = env.REDIS_CACHE_TTL_BESTSELLERS;
 
-function buildProductFilter(query) {
-  const filter = { isDeleted: false, status: 'active' };
+async function resolveCategoryFilter(categoryValue) {
+  if (!categoryValue) return null;
+  if (isValidObjectId(categoryValue)) return categoryValue;
+  const found = await Category.findOne({ slug: String(categoryValue).toLowerCase() }).select('_id').lean();
+  return found ? found._id : '__not_found__';
+}
+
+async function resolveBrandFilter(brandValue) {
+  if (!brandValue) return null;
+  if (isValidObjectId(brandValue)) return brandValue;
+  const found = await Brand.findOne({ slug: String(brandValue).toLowerCase() }).select('_id').lean();
+  return found ? found._id : '__not_found__';
+}
+
+function buildProductFilter(query, { includeAllStatuses = false } = {}) {
+  const filter = { isDeleted: false };
+  if (!includeAllStatuses) {
+    filter.status = 'active';
+    filter.isActive = true;
+  } else if (query.status) {
+    filter.status = query.status;
+  }
   if (query.category) filter.category = query.category;
   if (query.brand) filter.brand = query.brand;
   if (query.isFeatured !== undefined) filter.isFeatured = query.isFeatured === true || query.isFeatured === 'true';
@@ -42,11 +64,50 @@ function buildSortOption(sort) {
   return map[sort] || { createdAt: -1 };
 }
 
-async function getProducts(query = {}) {
+async function attachVariantsSummary(products) {
+  if (!products.length) return [];
+  const productIds = products.map((p) => p._id);
+  const variantsSummary = await ProductVariant.find({ product: { $in: productIds }, isActive: true })
+    .select('product size color price regularPrice stock')
+    .lean();
+
+  const variantMap = {};
+  variantsSummary.forEach((v) => {
+    const pid = v.product.toString();
+    if (!variantMap[pid]) variantMap[pid] = [];
+    variantMap[pid].push(v);
+  });
+
+  return products.map((p) => {
+    const list = variantMap[p._id.toString()] || [];
+    return {
+      ...p,
+      variants: list,
+      minPrice: list.length ? Math.min(...list.map((v) => v.price)) : p.basePrice,
+      inStock: list.some((v) => v.stock > 0),
+    };
+  });
+}
+
+async function getProducts(query = {}, { includeAllStatuses = false } = {}) {
   const page = parseInt(query.page) || 1;
   const limit = Math.min(parseInt(query.limit) || 12, 50);
   const skip = getSkip(page, limit);
-  const filter = buildProductFilter(query);
+
+  const [resolvedCategory, resolvedBrand] = await Promise.all([
+    resolveCategoryFilter(query.category),
+    resolveBrandFilter(query.brand),
+  ]);
+  if (resolvedCategory === '__not_found__' || resolvedBrand === '__not_found__') {
+    return { products: [], pagination: calculatePagination(page, limit, 0) };
+  }
+
+  const normalizedQuery = {
+    ...query,
+    ...(resolvedCategory ? { category: resolvedCategory } : {}),
+    ...(resolvedBrand ? { brand: resolvedBrand } : {}),
+  };
+  const filter = buildProductFilter(normalizedQuery, { includeAllStatuses });
   const sort = buildSortOption(query.sort);
 
   const priceRange = {};
@@ -97,48 +158,48 @@ async function getProducts(query = {}) {
     Product.countDocuments(filter),
   ]);
 
-  const productIds = products.map((p) => p._id);
-  const variantsSummary = await ProductVariant.find({ product: { $in: productIds }, isActive: true })
-    .select('product size color price regularPrice stock')
-    .lean();
-
-  const variantMap = {};
-  variantsSummary.forEach((v) => {
-    const pid = v.product.toString();
-    if (!variantMap[pid]) variantMap[pid] = [];
-    variantMap[pid].push(v);
-  });
-
-  const enriched = products.map((p) => ({
-    ...p,
-    variants: variantMap[p._id.toString()] || [],
-    minPrice: variantMap[p._id.toString()] ? Math.min(...variantMap[p._id.toString()].map((v) => v.price)) : p.basePrice,
-    inStock: variantMap[p._id.toString()] ? variantMap[p._id.toString()].some((v) => v.stock > 0) : false,
-  }));
+  const enriched = await attachVariantsSummary(products);
 
   return { products: enriched, pagination: calculatePagination(page, limit, total) };
 }
-async function getProductById(id) {
-  const cacheKey = `product:${id}`;
-  const cached = await get(cacheKey);
-  if (cached) {
-    if (!cached.isDeleted && cached.status === 'active') return cached;
-    await del(cacheKey);
+async function getProductById(idOrSlug, { includeAllStatuses = false } = {}) {
+  const lookup = isValidObjectId(idOrSlug)
+    ? { _id: idOrSlug }
+    : { slug: String(idOrSlug).toLowerCase() };
+
+  const cacheKey = `product:${idOrSlug}`;
+  if (!includeAllStatuses) {
+    const cached = await get(cacheKey);
+    if (cached) {
+      if (!cached.isDeleted && cached.status === 'active') return cached;
+      await del(cacheKey);
+    }
   }
 
-  const product = await Product.findOne({ _id: id, isDeleted: false, status: 'active' })
+  const queryFilter = {
+    ...lookup,
+    isDeleted: false,
+    ...(includeAllStatuses ? {} : { status: 'active', isActive: true }),
+  };
+
+  const product = await Product.findOne(queryFilter)
     .populate('category', 'name slug')
-    .populate('brand', 'name logo')
+    .populate('brand', 'name logo slug')
     .lean();
 
   if (!product) throw new AppError('Product not found', StatusCodes.NOT_FOUND);
 
-  const variants = await ProductVariant.find({ product: id, isActive: true })
+  const variantFilter = includeAllStatuses
+    ? { product: product._id }
+    : { product: product._id, isActive: true };
+  const variants = await ProductVariant.find(variantFilter)
     .select('size color colorCode price regularPrice stock sku images isActive product')
     .lean();
   const result = { ...product, variants };
 
-  await set(cacheKey, result, CACHE_TTL);
+  if (!includeAllStatuses) {
+    await set(cacheKey, result, CACHE_TTL);
+  }
   return result;
 }
 
@@ -147,11 +208,12 @@ async function getFeaturedProducts() {
   const cached = await get(cacheKey);
   if (cached) return cached;
 
-  const products = await Product.find({ isDeleted: false, status: 'active', isFeatured: true })
+  const products = await Product.find({ isDeleted: false, status: 'active', isActive: true, isFeatured: true })
     .populate('category', 'name slug').populate('brand', 'name logo').limit(12).lean();
 
-  await set(cacheKey, products, FEATURED_TTL);
-  return products;
+  const enriched = await attachVariantsSummary(products);
+  await set(cacheKey, enriched, FEATURED_TTL);
+  return enriched;
 }
 
 async function getNewArrivals() {
@@ -159,11 +221,12 @@ async function getNewArrivals() {
   const cached = await get(cacheKey);
   if (cached) return cached;
 
-  const products = await Product.find({ isDeleted: false, status: 'active', isNewArrival: true })
+  const products = await Product.find({ isDeleted: false, status: 'active', isActive: true, isNewArrival: true })
     .populate('category', 'name slug').sort({ createdAt: -1 }).limit(12).lean();
 
-  await set(cacheKey, products, CACHE_TTL);
-  return products;
+  const enriched = await attachVariantsSummary(products);
+  await set(cacheKey, enriched, CACHE_TTL);
+  return enriched;
 }
 
 async function getBestSellers() {
@@ -171,18 +234,26 @@ async function getBestSellers() {
   const cached = await get(cacheKey);
   if (cached) return cached;
 
-  const products = await Product.find({ isDeleted: false, status: 'active', isBestSeller: true })
+  const products = await Product.find({ isDeleted: false, status: 'active', isActive: true, isBestSeller: true })
     .populate('category', 'name slug').sort({ totalSold: -1 }).limit(12).lean();
 
-  await set(cacheKey, products, BESTSELLERS_TTL);
-  return products;
+  const enriched = await attachVariantsSummary(products);
+  await set(cacheKey, enriched, BESTSELLERS_TTL);
+  return enriched;
 }
 
-async function getRelatedProducts(productId, limit = 8) {
-  const product = await Product.findOne({ _id: productId, isDeleted: false, status: 'active' }).select('category').lean();
+async function getRelatedProducts(idOrSlug, limit = 8) {
+  const lookup = isValidObjectId(idOrSlug)
+    ? { _id: idOrSlug }
+    : { slug: String(idOrSlug).toLowerCase() };
+  const product = await Product.findOne({ ...lookup, isDeleted: false, status: 'active' }).select('category').lean();
   if (!product) throw new AppError('Product not found', StatusCodes.NOT_FOUND);
 
-  return Product.find({ category: product.category, _id: { $ne: productId }, isDeleted: false, status: 'active' }).limit(limit).lean();
+  return attachVariantsSummary(await Product.find({ category: product.category, _id: { $ne: product._id }, isDeleted: false, status: 'active', isActive: true })
+    .populate('category', 'name slug')
+    .populate('brand', 'name logo')
+    .limit(limit)
+    .lean());
 }
 
 async function createProduct(data) {
@@ -198,8 +269,7 @@ async function updateProduct(id, data) {
   Object.assign(product, data);
   await product.save();
   logger.info('Product updated', { id });
-  await del(`product:${id}`);
-  await delByPattern('products:*');
+  await Promise.all([del(`product:${id}`), del(`product:${product.slug}`), delByPattern('products:*')]);
   return product;
 }
 
@@ -211,8 +281,7 @@ async function deleteProduct(id) {
   );
   if (!product) throw new AppError('Product not found', StatusCodes.NOT_FOUND);
   logger.info('Product soft-deleted', { id });
-  await del(`product:${id}`);
-  await delByPattern('products:*');
+  await Promise.all([del(`product:${id}`), del(`product:${product.slug}`), delByPattern('products:*')]);
 }
 
 async function addVariants(productId, variants, adminId) {
@@ -237,7 +306,7 @@ async function addVariants(productId, variants, adminId) {
 
   if (product.status === 'draft') { product.status = 'active'; await product.save(); }
 
-  await del(`product:${productId}`);
+  await Promise.all([del(`product:${productId}`), del(`product:${product.slug}`), delByPattern('products:*')]);
   return created;
 }
 
@@ -285,7 +354,7 @@ async function uploadProductImages(productId, files) {
 
   product.images.push(...uploadedImages);
   await product.save();
-  await del(`product:${productId}`);
+  await Promise.all([del(`product:${productId}`), del(`product:${product.slug}`), delByPattern('products:*')]);
   return product.images;
 }
 
@@ -303,7 +372,7 @@ async function deleteProductImage(productId, imageId) {
   if (image.isMain && product.images.length > 0) product.images[0].isMain = true;
 
   await product.save();
-  await del(`product:${productId}`);
+  await Promise.all([del(`product:${productId}`), del(`product:${product.slug}`), delByPattern('products:*')]);
 }
 
 module.exports = {

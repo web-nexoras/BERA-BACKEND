@@ -7,7 +7,8 @@
  *   1. Brevo HTTP API — used when `BREVO_API_KEY` is configured (or `EMAIL_PROVIDER=brevo`).
  *   2. SMTP           — used otherwise (Gmail App Password or any standard SMTP server).
  *
- * All email templates call `sendEmail()`, keeping provider logic in one place.
+ * Includes full HTML5 document layout, plain-text multipart parity, Reply-To,
+ * and transactional headers to minimize false-positive spam filtering.
  */
 
 const nodemailer = require('nodemailer');
@@ -64,9 +65,42 @@ function normalizeRecipient(to) {
   return { email, name };
 }
 
+function wrapEmailLayout(title, bodyHtml) {
+  const supportEmail = escapeHtml(env.EMAIL_SUPPORT_ADDRESS || 'support@berafashion.com');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(title)}</title>
+</head>
+<body style="margin:0;padding:24px 12px;background-color:#faf7f8;font-family:Arial,Helvetica,sans-serif;color:#2b2b35;line-height:1.6;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #ece6e8;border-radius:12px;overflow:hidden;">
+    <tr>
+      <td style="padding:20px 28px;background-color:#72203b;color:#ffffff;">
+        <span style="font-size:20px;font-weight:700;letter-spacing:0.06em;">BERA FASHION</span>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:28px;">
+        ${bodyHtml}
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:18px 28px;background-color:#fcfaf9;border-top:1px solid #f0eaec;font-size:12px;color:#6d6d7b;">
+        <p style="margin:0 0 4px;">BERA FASHION · Banani, Dhaka 1213, Bangladesh</p>
+        <p style="margin:0;">Need help? Contact us at <a href="mailto:${supportEmail}" style="color:#72203b;text-decoration:none;">${supportEmail}</a></p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
 async function sendViaBrevo({ from, recipient, subject, html, text }) {
   const payload = {
     sender: { name: from.name, email: from.email },
+    replyTo: { name: from.name, email: env.EMAIL_SUPPORT_ADDRESS || from.email },
     to: [recipient.name ? { email: recipient.email, name: recipient.name } : { email: recipient.email }],
     subject,
     htmlContent: html,
@@ -93,9 +127,18 @@ async function sendViaBrevo({ from, recipient, subject, html, text }) {
 }
 
 async function sendViaSmtp({ from, recipient, subject, html, text }) {
+  const replyToAddress = env.EMAIL_SUPPORT_ADDRESS || from.email;
   await smtpTransport.sendMail({
     from: { name: from.name, address: from.email },
+    replyTo: replyToAddress,
     to: recipient.name ? { name: recipient.name, address: recipient.email } : recipient.email,
+    envelope: {
+      from: from.email,
+      to: recipient.email,
+    },
+    headers: {
+      'X-Auto-Response-Suppress': 'OOF, AutoReply',
+    },
     subject,
     html,
     text,
@@ -135,110 +178,148 @@ async function sendEmail({ to, subject, html, text }) {
 
 async function sendVerificationEmail(user, verificationUrl) {
   const expiryHours = env.EMAIL_VERIFICATION_EXPIRES_HOURS || 24;
+  const subject = 'Verify your email address — BERA FASHION';
   await sendEmail({
     to: { email: user.email, name: user.name },
-    subject: 'Verify your email — BERA FASHION',
-    text: `Welcome to BERA FASHION, ${user.name}! Verify your email here: ${verificationUrl}`,
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto">
-        <h2>Welcome to BERA FASHION, ${escapeHtml(user.name)}!</h2>
-        <p>Please verify your email address to get started:</p>
-        <a href="${escapeHtml(verificationUrl)}" style="background:#000;color:#fff;padding:12px 24px;text-decoration:none;border-radius:4px;display:inline-block">Verify Email</a>
-        <p style="margin-top:16px;color:#666">Link expires in ${expiryHours} hour${expiryHours === 1 ? '' : 's'}. If you didn't create an account, ignore this email.</p>
-      </div>`,
+    subject,
+    text: `Welcome to BERA FASHION, ${user.name}! Please verify your email address: ${verificationUrl}\n\nThis link expires in ${expiryHours} hour${expiryHours === 1 ? '' : 's'}.`,
+    html: wrapEmailLayout(
+      subject,
+      `
+        <h2 style="margin:0 0 12px;color:#1b1b23;font-size:20px;">Welcome to BERA FASHION, ${escapeHtml(user.name)}!</h2>
+        <p style="margin:0 0 20px;color:#3f3f4b;">Please verify your email address to activate your account:</p>
+        <p style="margin:0 0 20px;">
+          <a href="${escapeHtml(verificationUrl)}" style="background:#72203b;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:bold;">Verify Email</a>
+        </p>
+        <p style="margin:0;color:#6d6d7b;font-size:13px;">This link expires in ${expiryHours} hour${expiryHours === 1 ? '' : 's'}. If you didn't create an account, you can safely ignore this message.</p>
+      `,
+    ),
   });
 }
 
 async function sendVerificationOtpEmail(user, otp) {
   const expiryMinutes = env.OTP_EXPIRES_IN_MINUTES || 10;
+  const subject = `BERA FASHION verification code: ${otp}`;
   await sendEmail({
     to: { email: user.email, name: user.name },
-    subject: 'Your BERA FASHION verification code',
-    text: `Hi ${user.name}, your BERA FASHION verification code is ${otp}. It expires in ${expiryMinutes} minutes.`,
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;padding:24px;border:1px solid #eee;border-radius:8px">
-        <h2 style="margin-top:0">Verify your BERA FASHION account</h2>
-        <p>Hi ${escapeHtml(user.name)}, use this 6-digit code to verify your email address:</p>
-        <p style="font-size:32px;font-weight:bold;letter-spacing:8px;background:#f5f5f5;padding:16px;text-align:center;border-radius:6px">${escapeHtml(otp)}</p>
-        <p style="color:#666">This code expires in ${expiryMinutes} minute${expiryMinutes === 1 ? '' : 's'}. If you did not sign up, you can safely ignore this email.</p>
-      </div>`,
+    subject,
+    text: `Hi ${user.name},\n\nYour BERA FASHION verification code is: ${otp}\n\nEnter this 6-digit code in the signup form to verify your email address. It expires in ${expiryMinutes} minutes.\n\nIf you did not create an account, you can safely ignore this email.`,
+    html: wrapEmailLayout(
+      subject,
+      `
+        <h2 style="margin:0 0 12px;color:#1b1b23;font-size:20px;">Verify your email address</h2>
+        <p style="margin:0 0 16px;color:#3f3f4b;">Hi ${escapeHtml(user.name)}, please enter the following 6-digit verification code to complete your registration:</p>
+        <div style="margin:20px 0;padding:16px;background-color:#fdf2f6;border:1px solid #f5c6d8;border-radius:8px;text-align:center;">
+          <span style="font-size:28px;font-weight:700;letter-spacing:8px;color:#72203b;font-family:'Courier New',Courier,monospace;">${escapeHtml(otp)}</span>
+        </div>
+        <p style="margin:0;color:#6d6d7b;font-size:13px;">This code is valid for ${expiryMinutes} minute${expiryMinutes === 1 ? '' : 's'}. If you did not sign up for BERA FASHION, please ignore this email.</p>
+      `,
+    ),
   });
 }
 
 async function sendPasswordResetEmail(user, resetUrl) {
   const expiryMinutes = env.PASSWORD_RESET_TOKEN_EXPIRES_IN_MINUTES || 30;
+  const subject = 'Reset your password — BERA FASHION';
   await sendEmail({
     to: { email: user.email, name: user.name },
-    subject: 'Reset your password — BERA FASHION',
-    text: `Hi ${user.name}, reset your password using this link (expires in ${expiryMinutes} minutes): ${resetUrl}`,
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto">
-        <h2>Password Reset Request</h2>
-        <p>Hi ${escapeHtml(user.name)},</p>
-        <p>Click below to reset your password:</p>
-        <a href="${escapeHtml(resetUrl)}" style="background:#000;color:#fff;padding:12px 24px;text-decoration:none;border-radius:4px;display:inline-block">Reset Password</a>
-        <p style="margin-top:16px;color:#666">This link expires in ${expiryMinutes} minutes. If you didn't request this, please ignore this email.</p>
-      </div>`,
+    subject,
+    text: `Hi ${user.name},\n\nReset your BERA FASHION password using this link (expires in ${expiryMinutes} minutes): ${resetUrl}\n\nIf you did not request a password reset, please ignore this email.`,
+    html: wrapEmailLayout(
+      subject,
+      `
+        <h2 style="margin:0 0 12px;color:#1b1b23;font-size:20px;">Password Reset Request</h2>
+        <p style="margin:0 0 16px;color:#3f3f4b;">Hi ${escapeHtml(user.name)}, click the button below to choose a new password:</p>
+        <p style="margin:0 0 20px;">
+          <a href="${escapeHtml(resetUrl)}" style="background:#72203b;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:bold;">Reset Password</a>
+        </p>
+        <p style="margin:0;color:#6d6d7b;font-size:13px;">This link expires in ${expiryMinutes} minutes. If you didn't request this, you can safely ignore this email.</p>
+      `,
+    ),
   });
 }
 
 async function sendWelcomeEmail(user) {
+  const subject = 'Welcome to BERA FASHION';
   await sendEmail({
     to: { email: user.email, name: user.name },
-    subject: 'Welcome to BERA FASHION!',
-    text: `You're all set, ${user.name}! Your email has been verified. Visit ${env.FRONTEND_URL} to start shopping.`,
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto">
-        <h2>You're all set, ${escapeHtml(user.name)}!</h2>
-        <p>Your email has been verified. Start exploring our latest collection:</p>
-        <a href="${escapeHtml(env.FRONTEND_URL)}" style="background:#000;color:#fff;padding:12px 24px;text-decoration:none;border-radius:4px;display:inline-block">Shop Now</a>
-      </div>`,
+    subject,
+    text: `You're all set, ${user.name}! Your email has been verified. Visit ${env.FRONTEND_URL} to explore our collection.`,
+    html: wrapEmailLayout(
+      subject,
+      `
+        <h2 style="margin:0 0 12px;color:#1b1b23;font-size:20px;">Welcome, ${escapeHtml(user.name)}!</h2>
+        <p style="margin:0 0 20px;color:#3f3f4b;">Your email address is verified and your account is ready. Explore our latest collection anytime.</p>
+        <p style="margin:0;">
+          <a href="${escapeHtml(env.FRONTEND_URL)}" style="background:#72203b;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:bold;">Shop Now</a>
+        </p>
+      `,
+    ),
   });
 }
 
 async function sendOrderConfirmationEmail(user, order) {
   const itemsList = order.items
-    .map((item) => `<tr><td>${escapeHtml(item.name)} (${escapeHtml(item.size)} ${escapeHtml(item.color)})</td><td>${escapeHtml(item.quantity)}</td><td>&#2547;${escapeHtml(item.totalPrice)}</td></tr>`)
+    .map((item) => `<tr><td style="padding:8px;border:1px solid #ece6e8;">${escapeHtml(item.name)} (${escapeHtml(item.size)} ${escapeHtml(item.color)})</td><td style="padding:8px;border:1px solid #ece6e8;">${escapeHtml(item.quantity)}</td><td style="padding:8px;border:1px solid #ece6e8;">&#2547;${escapeHtml(item.totalPrice)}</td></tr>`)
     .join('');
 
+  const subject = `Order Confirmed — ${order.orderNumber}`;
   await sendEmail({
     to: { email: user.email, name: user.name },
-    subject: `Order Confirmed — ${order.orderNumber}`,
+    subject,
     text: `Hi ${user.name}, your order ${order.orderNumber} has been placed. Total: BDT ${order.pricing.total}.`,
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto">
-        <h2>Order Confirmed!</h2>
-        <p>Hi ${escapeHtml(user.name)}, your order <strong>${escapeHtml(order.orderNumber)}</strong> has been placed.</p>
-        <table border="1" cellpadding="8" style="width:100%;border-collapse:collapse">
-          <thead><tr><th>Item</th><th>Qty</th><th>Price</th></tr></thead>
+    html: wrapEmailLayout(
+      subject,
+      `
+        <h2 style="margin:0 0 12px;color:#1b1b23;font-size:20px;">Order Confirmed</h2>
+        <p style="margin:0 0 16px;color:#3f3f4b;">Hi ${escapeHtml(user.name)}, your order <strong>${escapeHtml(order.orderNumber)}</strong> has been placed.</p>
+        <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin-bottom:16px;">
+          <thead>
+            <tr style="background:#fcfaf9;">
+              <th align="left" style="padding:8px;border:1px solid #ece6e8;">Item</th>
+              <th align="left" style="padding:8px;border:1px solid #ece6e8;">Qty</th>
+              <th align="left" style="padding:8px;border:1px solid #ece6e8;">Price</th>
+            </tr>
+          </thead>
           <tbody>${itemsList}</tbody>
         </table>
-        <p><strong>Subtotal:</strong> &#2547;${escapeHtml(order.pricing.subtotal)}</p>
-        <p><strong>Shipping:</strong> &#2547;${escapeHtml(order.pricing.shippingCharge)}</p>
-        <p><strong>Discount:</strong> &#2547;${escapeHtml(order.pricing.discountAmount)}</p>
-        <p><strong>Total:</strong> &#2547;${escapeHtml(order.pricing.total)}</p>
-        <p><strong>Payment:</strong> ${order.paymentMethod === 'cod' ? 'Cash on Delivery' : 'Online Payment'}</p>
-      </div>`,
+        <p style="margin:4px 0;"><strong>Subtotal:</strong> &#2547;${escapeHtml(order.pricing.subtotal)}</p>
+        <p style="margin:4px 0;"><strong>Shipping:</strong> &#2547;${escapeHtml(order.pricing.shippingCharge)}</p>
+        <p style="margin:4px 0;"><strong>Discount:</strong> &#2547;${escapeHtml(order.pricing.discountAmount)}</p>
+        <p style="margin:8px 0 4px;font-size:16px;"><strong>Total:</strong> &#2547;${escapeHtml(order.pricing.total)}</p>
+        <p style="margin:8px 0 0;color:#6d6d7b;font-size:13px;"><strong>Payment:</strong> ${order.paymentMethod === 'cod' ? 'Cash on Delivery' : 'Online Payment'}</p>
+      `,
+    ),
   });
 }
 
 async function sendLowStockAlertEmail(adminEmail, products) {
   const rows = products
-    .map((variant) => `<tr><td>${escapeHtml(variant.product?.name)}</td><td>${escapeHtml(variant.sku)}</td><td style="color:${variant.stock === 0 ? 'red' : 'orange'}">${escapeHtml(variant.stock)}</td><td>${escapeHtml(variant.lowStockThreshold)}</td></tr>`)
+    .map((variant) => `<tr><td style="padding:8px;border:1px solid #ece6e8;">${escapeHtml(variant.product?.name)}</td><td style="padding:8px;border:1px solid #ece6e8;">${escapeHtml(variant.sku)}</td><td style="padding:8px;border:1px solid #ece6e8;color:${variant.stock === 0 ? '#dc2626' : '#d97706'}">${escapeHtml(variant.stock)}</td><td style="padding:8px;border:1px solid #ece6e8;">${escapeHtml(variant.lowStockThreshold)}</td></tr>`)
     .join('');
 
+  const subject = `Low Stock Alert — ${products.length} variants need attention`;
   await sendEmail({
     to: adminEmail,
-    subject: `Low Stock Alert — ${products.length} variants need attention`,
+    subject,
     text: `${products.length} product variants are low or out of stock.`,
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:700px;margin:auto">
-        <h2>Low Stock Alert</h2>
-        <table border="1" cellpadding="8" style="width:100%;border-collapse:collapse">
-          <thead><tr><th>Product</th><th>SKU</th><th>Stock</th><th>Threshold</th></tr></thead>
+    html: wrapEmailLayout(
+      subject,
+      `
+        <h2 style="margin:0 0 12px;color:#1b1b23;font-size:20px;">Low Stock Alert</h2>
+        <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;">
+          <thead>
+            <tr style="background:#fcfaf9;">
+              <th align="left" style="padding:8px;border:1px solid #ece6e8;">Product</th>
+              <th align="left" style="padding:8px;border:1px solid #ece6e8;">SKU</th>
+              <th align="left" style="padding:8px;border:1px solid #ece6e8;">Stock</th>
+              <th align="left" style="padding:8px;border:1px solid #ece6e8;">Threshold</th>
+            </tr>
+          </thead>
           <tbody>${rows}</tbody>
         </table>
-      </div>`,
+      `,
+    ),
   });
 }
 
@@ -247,23 +328,26 @@ async function sendDailyReportEmail(adminEmail, reportData) {
     ? new Date(`${reportData.reportDate}T12:00:00+06:00`)
     : new Date();
   const formattedDate = reportDate.toLocaleDateString('en-BD', { timeZone: 'Asia/Dhaka' });
+  const subject = `Daily Sales Report — ${formattedDate}`;
 
   await sendEmail({
     to: adminEmail,
-    subject: `Daily Report — ${formattedDate}`,
+    subject,
     text: `Daily Report (${formattedDate}): ${reportData.ordersToday} orders, BDT ${reportData.revenueToday} revenue.`,
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto">
-        <h2>Daily Sales Report</h2>
-        <p>Date: ${escapeHtml(formattedDate)}</p>
-        <ul>
+    html: wrapEmailLayout(
+      subject,
+      `
+        <h2 style="margin:0 0 12px;color:#1b1b23;font-size:20px;">Daily Sales Report</h2>
+        <p style="margin:0 0 12px;color:#6d6d7b;">Date: ${escapeHtml(formattedDate)}</p>
+        <ul style="margin:0;padding-left:20px;">
           <li><strong>Orders Today:</strong> ${escapeHtml(reportData.ordersToday)}</li>
           <li><strong>Revenue Today:</strong> &#2547;${escapeHtml(reportData.revenueToday)}</li>
           <li><strong>New Customers:</strong> ${escapeHtml(reportData.newCustomersToday)}</li>
           <li><strong>Delivered Orders:</strong> ${escapeHtml(reportData.deliveredOrders)}</li>
           <li><strong>Cancelled Orders:</strong> ${escapeHtml(reportData.cancelledOrders)}</li>
         </ul>
-      </div>`,
+      `,
+    ),
   });
 }
 

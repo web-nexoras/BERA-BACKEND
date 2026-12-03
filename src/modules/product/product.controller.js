@@ -32,12 +32,14 @@ function uploadImagesMiddleware(req, res, next) {
 }
 
 const getProducts = asyncHandler(async (req, res) => {
-  const { products, pagination } = await productService.getProducts(req.query);
+  const includeAllStatuses = req.user?.role === 'admin';
+  const { products, pagination } = await productService.getProducts(req.query, { includeAllStatuses });
   return paginatedResponse(res, 'Products retrieved successfully', products, pagination);
 });
 
 const getProductById = asyncHandler(async (req, res) => {
-  const product = await productService.getProductById(req.params.id);
+  const includeAllStatuses = req.user?.role === 'admin';
+  const product = await productService.getProductById(req.params.id, { includeAllStatuses });
   return successResponse(res, 'Product retrieved successfully', product);
 });
 

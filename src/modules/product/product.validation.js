@@ -1,7 +1,14 @@
 'use strict';
 
 const { z } = require('zod');
-const { objectId, booleanQuery, pageQuery, limitQuery, requireAtLeastOneField } = require('../../utils/validation');
+const {
+  objectId,
+  idOrSlug,
+  booleanQuery,
+  pageQuery,
+  limitQuery,
+  requireAtLeastOneField,
+} = require('../../utils/validation');
 
 const nonNegativePrice = z.coerce
   .number({ error: 'Must be a number' })
@@ -94,8 +101,8 @@ const updateVariantSchema = requireAtLeastOneField(
 const productQuerySchema = z.object({
   page: pageQuery(),
   limit: limitQuery(20, 100),
-  category: objectId('category ID').optional(),
-  brand: objectId('brand ID').optional(),
+  category: idOrSlug('category').optional(),
+  brand: idOrSlug('brand').optional(),
   minPrice: z.coerce.number().min(0).optional(),
   maxPrice: z.coerce.number().min(0).optional(),
   size: z.string().trim().optional(),
@@ -116,6 +123,10 @@ const productIdSchema = z.object({
   id: objectId('product ID'),
 });
 
+const productIdOrSlugSchema = z.object({
+  id: idOrSlug('product ID or slug'),
+});
+
 const productVariantParamsSchema = z.object({
   id: objectId('product ID'),
   variantId: objectId('variant ID'),
@@ -134,6 +145,7 @@ module.exports = {
   updateVariantSchema,
   productQuerySchema,
   productIdSchema,
+  productIdOrSlugSchema,
   productVariantParamsSchema,
   productImageParamsSchema,
 };

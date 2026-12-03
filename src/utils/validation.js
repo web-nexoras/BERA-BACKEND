@@ -1,6 +1,7 @@
 'use strict';
 
 const { z } = require('zod');
+const { checkEmailPolicy } = require('./emailGuard');
 
 /**
  * Shared Zod Validation Helpers
@@ -9,6 +10,7 @@ const { z } = require('zod');
  */
 
 const OBJECT_ID_REGEX = /^[a-f\d]{24}$/i;
+const SLUG_OR_ID_REGEX = /^(?:[a-f\d]{24}|[a-z0-9]+(?:-[a-z0-9]+)*)$/i;
 const BD_PHONE_REGEX = /^(?:\+?880|0)1[3-9]\d{8}$/;
 
 function objectId(label = 'ID') {
@@ -17,12 +19,25 @@ function objectId(label = 'ID') {
     .regex(OBJECT_ID_REGEX, `Invalid ${label} format`);
 }
 
+function idOrSlug(label = 'ID') {
+  return z
+    .string({ error: `${label} is required` })
+    .trim()
+    .regex(SLUG_OR_ID_REGEX, `Invalid ${label} format`);
+}
+
 function emailField() {
   return z
     .string({ error: 'Email is required' })
     .trim()
     .toLowerCase()
-    .email('Please provide a valid email address');
+    .email('Please provide a valid email address')
+    .superRefine((value, ctx) => {
+      const policy = checkEmailPolicy(value);
+      if (!policy.valid) {
+        ctx.addIssue({ code: 'custom', message: policy.reason });
+      }
+    });
 }
 
 function passwordField(label = 'Password') {
@@ -83,8 +98,10 @@ function requireAtLeastOneField(schema, message = 'At least one field must be pr
 
 module.exports = {
   OBJECT_ID_REGEX,
+  SLUG_OR_ID_REGEX,
   BD_PHONE_REGEX,
   objectId,
+  idOrSlug,
   emailField,
   passwordField,
   bdPhoneField,

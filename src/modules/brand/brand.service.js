@@ -6,6 +6,7 @@ const env = require('../../config/env');
 const AppError = require('../../utils/AppError');
 const logger = require('../../utils/logger');
 const { StatusCodes } = require('http-status-codes');
+const { isValidObjectId } = require('../../utils/helpers');
 
 const CACHE_KEYS = { ALL: 'brands:all', SINGLE: (id) => `brands:${id}`, PATTERN: 'brands:*' };
 const CACHE_TTL = 600;
@@ -24,12 +25,15 @@ async function getBrands(query = {}) {
   return brands;
 }
 
-async function getBrandById(id) {
-  const cacheKey = CACHE_KEYS.SINGLE(id);
+async function getBrandById(idOrSlug) {
+  const cacheKey = CACHE_KEYS.SINGLE(idOrSlug);
   const cached = await get(cacheKey);
   if (cached) return cached;
 
-  const brand = await Brand.findById(id).lean();
+  const filter = isValidObjectId(idOrSlug)
+    ? { _id: idOrSlug }
+    : { slug: String(idOrSlug).toLowerCase() };
+  const brand = await Brand.findOne(filter).lean();
   if (!brand) throw new AppError('Brand not found', StatusCodes.NOT_FOUND);
 
   await set(cacheKey, brand, CACHE_TTL);

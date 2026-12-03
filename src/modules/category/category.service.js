@@ -6,6 +6,7 @@ const env = require('../../config/env');
 const AppError = require('../../utils/AppError');
 const logger = require('../../utils/logger');
 const { StatusCodes } = require('http-status-codes');
+const { isValidObjectId } = require('../../utils/helpers');
 
 const CACHE_KEYS = {
   ALL: 'categories:all',
@@ -37,12 +38,15 @@ async function getCategories(query = {}) {
   return categories;
 }
 
-async function getCategoryById(id) {
-  const cacheKey = CACHE_KEYS.SINGLE(id);
+async function getCategoryById(idOrSlug) {
+  const cacheKey = CACHE_KEYS.SINGLE(idOrSlug);
   const cached = await get(cacheKey);
   if (cached) return cached;
 
-  const category = await Category.findById(id)
+  const filter = isValidObjectId(idOrSlug)
+    ? { _id: idOrSlug }
+    : { slug: String(idOrSlug).toLowerCase() };
+  const category = await Category.findOne(filter)
     .populate('parent', 'name slug _id')
     .populate({ path: 'subcategories', match: { isActive: true }, select: 'name slug image isActive sortOrder', options: { sort: { sortOrder: 1, name: 1 } } })
     .lean({ virtuals: true });

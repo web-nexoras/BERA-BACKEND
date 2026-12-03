@@ -1,7 +1,7 @@
 'use strict';
 
 const { z } = require('zod');
-const { objectId, booleanQuery, requireAtLeastOneField } = require('../../utils/validation');
+const { objectId, idOrSlug, booleanQuery, requireAtLeastOneField } = require('../../utils/validation');
 
 const categoryQuerySchema = z.object({
   includeInactive: booleanQuery().optional().default(false),
@@ -48,9 +48,14 @@ const categoryIdSchema = z.object({
   id: objectId('category ID'),
 });
 
+const categoryIdOrSlugSchema = z.object({
+  id: idOrSlug('category ID or slug'),
+});
+
 module.exports = {
   createCategorySchema,
   updateCategorySchema,
   categoryIdSchema,
+  categoryIdOrSlugSchema,
   categoryQuerySchema,
 };

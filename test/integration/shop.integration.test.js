@@ -320,3 +320,49 @@ test('admin order invoice and shipping zone validation work properly', async () 
   assert.equal(invalidZone.status, 400);
   assert.equal(invalidZone.body.message, 'Validation failed');
 });
+
+test('disposable email signup is blocked, unverified login is blocked, and product/category slug lookups succeed', async () => {
+  const disposableSignup = await request(app).post('/api/v1/auth/register').send({
+    name: 'Fake Buyer',
+    email: 'fakebuyer@mailinator.com',
+    password: 'Password@123',
+    phone: '01712345678',
+  });
+  assert.equal(disposableSignup.status, 400);
+
+  const signup = await request(app).post('/api/v1/auth/register').send({
+    name: 'Verified Buyer',
+    email: 'verified-buyer@example.test',
+    password: 'Password@123',
+    phone: '01712345678',
+  });
+  assert.equal(signup.status, 201, JSON.stringify(signup.body));
+
+  const unverifiedLogin = await request(app).post('/api/v1/auth/login').send({
+    email: 'verified-buyer@example.test',
+    password: 'Password@123',
+  });
+  assert.equal(unverifiedLogin.status, 403);
+
+  const otpMatch = sentEmails[0].text.match(/\b(\d{6})\b/);
+  const verified = await request(app).post('/api/v1/auth/verify-otp').send({
+    email: 'verified-buyer@example.test',
+    otp: otpMatch[1],
+  });
+  assert.equal(verified.status, 200);
+
+  const verifiedLogin = await request(app).post('/api/v1/auth/login').send({
+    email: 'verified-buyer@example.test',
+    password: 'Password@123',
+  });
+  assert.equal(verifiedLogin.status, 200);
+
+  const { category, product } = await makeCatalog();
+  const byProductSlug = await request(app).get(`/api/v1/products/${product.slug}`);
+  assert.equal(byProductSlug.status, 200, JSON.stringify(byProductSlug.body));
+  assert.equal(byProductSlug.body.data._id, String(product._id));
+
+  const byCategorySlug = await request(app).get(`/api/v1/categories/${category.slug}`);
+  assert.equal(byCategorySlug.status, 200, JSON.stringify(byCategorySlug.body));
+  assert.equal(byCategorySlug.body.data._id, String(category._id));
+});

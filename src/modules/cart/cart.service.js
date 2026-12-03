@@ -13,12 +13,21 @@ function ownerQuery(userId, sessionId) {
   return { sessionId };
 }
 
+async function populateCart(cart) {
+  if (!cart) return cart;
+  await cart.populate([
+    { path: 'items.product', select: 'name slug images isActive isDeleted status' },
+    { path: 'items.variant', select: 'size color price stock sku isActive product' },
+  ]);
+  return cart;
+}
+
 async function getOrCreateCart(userId, sessionId) {
-  let cart = await Cart.findOne(ownerQuery(userId, sessionId))
-    .populate('items.product', 'name images isActive isDeleted status')
-    .populate('items.variant', 'size color price stock isActive product');
+  let cart = await Cart.findOne(ownerQuery(userId, sessionId));
   if (!cart) {
     cart = new Cart({ user: userId || null, sessionId: userId ? null : sessionId, items: [] });
+  } else {
+    await populateCart(cart);
   }
   return cart;
 }
@@ -88,6 +97,7 @@ async function addToCart(userId, sessionId, { productId, variantId, quantity }) 
   }
 
   await cart.save();
+  await populateCart(cart);
   return { cart, totals: cart.getTotals() };
 }
 
@@ -106,6 +116,7 @@ async function updateCartItem(userId, sessionId, variantId, quantity) {
 
   cart.items[idx].quantity = quantity;
   await cart.save();
+  await populateCart(cart);
   return { cart, totals: cart.getTotals() };
 }
 
@@ -114,6 +125,7 @@ async function removeCartItem(userId, sessionId, variantId) {
   if (!cart) throw new AppError('Cart not found', StatusCodes.NOT_FOUND);
   cart.items = cart.items.filter((i) => String(i.variant) !== String(variantId));
   await cart.save();
+  await populateCart(cart);
   return { cart, totals: cart.getTotals() };
 }
 
@@ -128,6 +140,7 @@ async function applyCoupon(userId, sessionId, code) {
   const { coupon, discountAmount } = await validateCoupon(code, userId, totals.subtotal, cart.items);
   cart.appliedCoupon = { code: coupon.code, discountAmount, couponId: coupon._id };
   await cart.save();
+  await populateCart(cart);
   return { cart, totals: cart.getTotals() };
 }
 
@@ -138,6 +151,7 @@ async function removeCoupon(userId, sessionId) {
     { returnDocument: 'after' },
   );
   if (!cart) throw new AppError('Cart not found', StatusCodes.NOT_FOUND);
+  await populateCart(cart);
   return { cart, totals: cart.getTotals() };
 }
 
@@ -157,11 +171,24 @@ async function mergeCart(userId, sessionId) {
   if (!userCart) userCart = await Cart.create({ user: userId, items: [] });
 
   for (const item of guestCart.items) {
+    const variant = await ProductVariant.findById(item.variant).select('stock isActive price').lean();
+    if (!variant || !variant.isActive || variant.stock < 1) continue;
+
     const idx = userCart.items.findIndex((i) => String(i.variant) === String(item.variant));
     if (idx >= 0) {
-      userCart.items[idx].quantity += item.quantity;
+      userCart.items[idx].quantity = Math.min(variant.stock, userCart.items[idx].quantity + item.quantity);
+      userCart.items[idx].price = variant.price;
     } else {
-      userCart.items.push(item);
+      userCart.items.push({
+        product: item.product,
+        variant: item.variant,
+        quantity: Math.min(variant.stock, item.quantity),
+        price: variant.price,
+        name: item.name,
+        image: item.image,
+        size: item.size,
+        color: item.color,
+      });
     }
   }
   if (guestCart.appliedCoupon && !userCart.appliedCoupon) {
@@ -169,7 +196,8 @@ async function mergeCart(userId, sessionId) {
   }
   await userCart.save();
   await Cart.deleteOne({ _id: guestCart._id });
-  return { merged: true };
+  await populateCart(userCart);
+  return { cart: userCart, totals: userCart.getTotals(), merged: true };
 }
 
 module.exports = {

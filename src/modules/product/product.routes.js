@@ -2,7 +2,7 @@
 
 const express = require('express');
 const productController = require('./product.controller');
-const { authenticate } = require('../../middlewares/authMiddleware');
+const { authenticate, optionalAuth } = require('../../middlewares/authMiddleware');
 const { isAdmin } = require('../../middlewares/adminMiddleware');
 const { validateBody, validateParams, validateQuery } = require('../../middlewares/validateMiddleware');
 const {
@@ -12,19 +12,20 @@ const {
   updateVariantSchema,
   productQuerySchema,
   productIdSchema,
+  productIdOrSlugSchema,
   productVariantParamsSchema,
   productImageParamsSchema,
 } = require('./product.validation');
 
 const router = express.Router();
 
-// Public product discovery routes
-router.get('/', validateQuery(productQuerySchema), productController.getProducts);
+// Public product discovery routes (admins also see draft/inactive products)
+router.get('/', optionalAuth, validateQuery(productQuerySchema), productController.getProducts);
 router.get('/featured', productController.getFeaturedProducts);
 router.get('/new-arrivals', productController.getNewArrivals);
 router.get('/best-sellers', productController.getBestSellers);
-router.get('/:id', validateParams(productIdSchema), productController.getProductById);
-router.get('/:id/related', validateParams(productIdSchema), productController.getRelatedProducts);
+router.get('/:id', optionalAuth, validateParams(productIdOrSlugSchema), productController.getProductById);
+router.get('/:id/related', validateParams(productIdOrSlugSchema), productController.getRelatedProducts);
 
 // Admin product management routes
 router.post('/', authenticate, isAdmin, validateBody(createProductSchema), productController.createProduct);

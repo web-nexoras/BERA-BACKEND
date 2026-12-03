@@ -8,6 +8,7 @@ const env = require('../../config/env');
 const AppError = require('../../utils/AppError');
 const logger = require('../../utils/logger');
 const { hashToken } = require('../../utils/helpers');
+const { assertDeliverableEmail } = require('../../utils/emailGuard');
 const emailService = require('../../services/email.service');
 
 const MAX_ACTIVE_REFRESH_TOKENS = 5;
@@ -36,6 +37,8 @@ function generateTokenPair(user) {
 }
 
 async function register({ name, email, password, phone }) {
+  await assertDeliverableEmail(email);
+
   const existingUser = await User.findByEmail(email);
   if (existingUser) {
     const message = existingUser.isEmailVerified
@@ -80,6 +83,13 @@ async function login(email, password) {
 
   if (user.isBlocked) {
     throw new AppError('Account suspended. Contact support.', StatusCodes.FORBIDDEN);
+  }
+
+  if (!user.isEmailVerified) {
+    throw new AppError(
+      'Please verify your email with the 6-digit code sent to your inbox before signing in.',
+      StatusCodes.FORBIDDEN,
+    );
   }
 
   const { accessToken, refreshToken } = generateTokenPair(user);
