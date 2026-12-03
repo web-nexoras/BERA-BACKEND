@@ -73,7 +73,8 @@ The application loads `.env` from the project working directory and validates co
 | `REDIS_URL` or `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Redis connection settings. `REDIS_URL` takes precedence when set. |
 | `REDIS_CACHE_TTL_PRODUCTS`, `REDIS_CACHE_TTL_CATEGORIES`, `REDIS_CACHE_TTL_FEATURED`, `REDIS_CACHE_TTL_BESTSELLERS` | Cache durations in seconds. |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Required Cloudinary credentials for image uploads. |
-| `BREVO_API_KEY`, `MAIL_FROM` | Brevo API key and sender email address. Both are required for email delivery; verify the sender address in Brevo. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | SMTP server settings and Gmail App Password credentials used by Nodemailer. |
+| `NOTIFY_EMAIL` | Email address for admin alerts and scheduled reports; defaults to `ADMIN_DEFAULT_EMAIL` when omitted. |
 | `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASS`, `SSLCOMMERZ_IS_LIVE` | Payment gateway credentials and sandbox/live selection. Store credentials are required at startup. |
 | `SSLCOMMERZ_SUCCESS_URL`, `SSLCOMMERZ_FAIL_URL`, `SSLCOMMERZ_CANCEL_URL`, `SSLCOMMERZ_IPN_URL` | Payment callback URLs. Set these to publicly reachable HTTPS endpoints in deployed environments. |
 | `CORS_ORIGINS` | Comma-separated allowlist of frontend origins. Requests without an Origin header are allowed. |

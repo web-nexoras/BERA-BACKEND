@@ -20,6 +20,7 @@ const aliases = {
   SSLCOMMERZ_SUCCESS_URL: ['SSL_SUCCESS_URL'],
   SSLCOMMERZ_FAIL_URL: ['SSL_FAIL_URL'],
   SSLCOMMERZ_CANCEL_URL: ['SSL_CANCEL_URL'],
+  ADMIN_DEFAULT_EMAIL: ['NOTIFY_EMAIL'],
 };
 
 for (const [canonical, legacyNames] of Object.entries(aliases)) {
@@ -71,8 +72,11 @@ const envSchema = z.object({
   CLOUDINARY_API_KEY: z.string().min(1, 'CLOUDINARY_API_KEY is required'),
   CLOUDINARY_API_SECRET: z.string().min(1, 'CLOUDINARY_API_SECRET is required'),
 
-  BREVO_API_KEY: z.string().min(1, 'BREVO_API_KEY is required'),
-  MAIL_FROM: z.string().min(1, 'MAIL_FROM is required'),
+  SMTP_HOST: z.string().default('smtp.gmail.com'),
+  SMTP_PORT: z.coerce.number().int().positive().default(587),
+  SMTP_USER: z.string().email('SMTP_USER must be a valid Gmail address'),
+  SMTP_PASS: z.string().min(1, 'SMTP_PASS (Google App Password) is required'),
+  NOTIFY_EMAIL: z.string().email().optional(),
   EMAIL_SUPPORT_ADDRESS: z
     .string()
     .email()

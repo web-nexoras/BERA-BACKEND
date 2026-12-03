@@ -1,30 +1,34 @@
 'use strict';
 
-const axios = require('axios');
+const nodemailer = require('nodemailer');
 const env = require('../config/env');
 const logger = require('../utils/logger');
 
-const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
+const transporter = nodemailer.createTransport({
+  host: env.SMTP_HOST,
+  port: env.SMTP_PORT,
+  secure: env.SMTP_PORT === 465,
+  auth: {
+    user: env.SMTP_USER,
+    pass: env.SMTP_PASS.replace(/\s+/g, ''),
+  },
+});
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[char]));
 
 async function sendEmail({ to, subject, html, text }) {
   try {
-    await axios.post(
-      BREVO_API_URL,
-      {
-        sender: { name: 'BERA Fashions', email: env.MAIL_FROM },
-        to: [{ email: to.email || to, name: to.name || '' }],
-        subject,
-        htmlContent: html,
-        textContent: text || subject,
-      },
-      { headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json' }, timeout: 10_000 },
-    );
+    await transporter.sendMail({
+      from: { name: 'BERA Fashions', address: env.SMTP_USER },
+      to: to.email || to,
+      subject,
+      html,
+      text: text || subject,
+    });
     logger.info('Email sent', { to: to.email || to, subject });
   } catch (err) {
-    logger.error('Failed to send email via Brevo', { to: to.email || to, subject, error: err.response?.data || err.message });
+    logger.error('Failed to send email via Gmail SMTP', { to: to.email || to, subject, error: err.message, code: err.code });
     throw err;
   }
 }
