@@ -1,6 +1,8 @@
 'use strict';
 
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const axios = require('axios');
 const { StatusCodes } = require('http-status-codes');
 
 const User = require('./auth.model');
@@ -74,6 +76,10 @@ async function login(email, password) {
   const user = await User.findByEmail(email).select('+password +refreshTokens');
   if (!user) {
     throw new AppError('Invalid email or password.', StatusCodes.UNAUTHORIZED);
+  }
+
+  if (user.authProvider === 'google' && !user.password) {
+    throw new AppError('This account uses Google Sign-In. Please continue with Google.', StatusCodes.UNAUTHORIZED);
   }
 
   const isPasswordValid = await user.comparePassword(password);
@@ -255,6 +261,12 @@ async function changePassword(userId, currentPassword, newPassword) {
   if (!user) {
     throw new AppError('User not found.', StatusCodes.NOT_FOUND);
   }
+  if (!user.password) {
+    throw new AppError(
+      'This account uses Google sign-in and does not have a local password set.',
+      StatusCodes.BAD_REQUEST,
+    );
+  }
 
   const isCurrentValid = await user.comparePassword(currentPassword);
   if (!isCurrentValid) {
@@ -268,6 +280,176 @@ async function changePassword(userId, currentPassword, newPassword) {
   return user.toJSON();
 }
 
+function getGoogleCallbackUrl() {
+  return env.GOOGLE_CALLBACK_URL || `${env.APP_URL}/api/v1/auth/google/callback`;
+}
+
+function getOAuthStatus() {
+  return {
+    google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+  };
+}
+
+function sanitizeNextPath(rawPath) {
+  if (typeof rawPath !== 'string' || !rawPath.startsWith('/') || rawPath.startsWith('//')) {
+    return '/account';
+  }
+  return rawPath;
+}
+
+function sanitizeFrontendOrigin(rawOrigin) {
+  if (typeof rawOrigin === 'string') {
+    const trimmed = rawOrigin.trim().replace(/\/$/, '');
+    if (/^https?:\/\/[^/\s]+$/i.test(trimmed) && env.isAllowedOrigin(trimmed)) {
+      return trimmed;
+    }
+  }
+  return env.FRONTEND_URL.replace(/\/$/, '');
+}
+
+function getGoogleAuthUrl(nextPath = '/account', frontendOrigin) {
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+    return { configured: false, url: null, frontendOrigin: sanitizeFrontendOrigin(frontendOrigin) };
+  }
+
+  const safeOrigin = sanitizeFrontendOrigin(frontendOrigin);
+  const state = jwt.sign(
+    {
+      purpose: 'google_oauth_state',
+      nextPath: sanitizeNextPath(nextPath),
+      frontendOrigin: safeOrigin,
+      nonce: crypto.randomBytes(12).toString('hex'),
+    },
+    env.JWT_ACCESS_SECRET,
+    { expiresIn: '10m' },
+  );
+
+  const params = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID,
+    redirect_uri: getGoogleCallbackUrl(),
+    response_type: 'code',
+    scope: 'openid email profile',
+    access_type: 'offline',
+    prompt: 'select_account',
+    state,
+  });
+
+  return {
+    configured: true,
+    url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+    frontendOrigin: safeOrigin,
+  };
+}
+
+async function handleGoogleCallback({ code, state }) {
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+    throw new AppError('Google OAuth is not configured on the server.', StatusCodes.SERVICE_UNAVAILABLE);
+  }
+
+  let decodedState;
+  try {
+    decodedState = jwt.verify(String(state || ''), env.JWT_ACCESS_SECRET);
+  } catch {
+    throw new AppError('Google sign-in session expired. Please try again.', StatusCodes.BAD_REQUEST);
+  }
+  if (decodedState?.purpose !== 'google_oauth_state') {
+    throw new AppError('Invalid OAuth state.', StatusCodes.BAD_REQUEST);
+  }
+
+  const tokenResponse = await axios.post(
+    'https://oauth2.googleapis.com/token',
+    new URLSearchParams({
+      code: String(code),
+      client_id: env.GOOGLE_CLIENT_ID,
+      client_secret: env.GOOGLE_CLIENT_SECRET,
+      redirect_uri: getGoogleCallbackUrl(),
+      grant_type: 'authorization_code',
+    }).toString(),
+    { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 10_000 },
+  );
+
+  const googleAccessToken = tokenResponse.data?.access_token;
+  if (!googleAccessToken) {
+    throw new AppError('Could not complete Google authentication.', StatusCodes.BAD_GATEWAY);
+  }
+
+  const profileResponse = await axios.get('https://www.googleapis.com/oauth2/v3/userinfo', {
+    headers: { Authorization: `Bearer ${googleAccessToken}` },
+    timeout: 10_000,
+  });
+
+  const profile = profileResponse.data || {};
+  if (!profile.email || !profile.email_verified) {
+    throw new AppError('Your Google account email must be verified.', StatusCodes.FORBIDDEN);
+  }
+
+  const normalizedEmail = String(profile.email).toLowerCase().trim();
+  let user = await User.findOne({ $or: [{ googleId: profile.sub }, { email: normalizedEmail }] });
+
+  if (!user) {
+    user = await User.create({
+      name: profile.name || normalizedEmail.split('@')[0],
+      email: normalizedEmail,
+      authProvider: 'google',
+      googleId: profile.sub,
+      avatar: profile.picture || null,
+      isEmailVerified: true,
+    });
+  } else {
+    if (user.isBlocked) {
+      throw new AppError('Account suspended. Contact support.', StatusCodes.FORBIDDEN);
+    }
+    if (!user.googleId) user.googleId = profile.sub;
+    if (!user.avatar && profile.picture) user.avatar = profile.picture;
+    user.isEmailVerified = true;
+    await user.save({ validateBeforeSave: false });
+  }
+
+  const exchangeCode = jwt.sign(
+    { purpose: 'oauth_exchange', uid: user._id.toString() },
+    env.JWT_ACCESS_SECRET,
+    { expiresIn: '2m' },
+  );
+
+  return {
+    exchangeCode,
+    nextPath: sanitizeNextPath(decodedState.nextPath),
+    frontendOrigin: sanitizeFrontendOrigin(decodedState.frontendOrigin),
+  };
+}
+
+async function exchangeOAuthCode(code) {
+  let payload;
+  try {
+    payload = jwt.verify(String(code), env.JWT_ACCESS_SECRET);
+  } catch {
+    throw new AppError('Invalid or expired OAuth code.', StatusCodes.UNAUTHORIZED);
+  }
+
+  if (payload?.purpose !== 'oauth_exchange' || !payload.uid) {
+    throw new AppError('Invalid OAuth code.', StatusCodes.UNAUTHORIZED);
+  }
+
+  const user = await User.findById(payload.uid).select('+refreshTokens');
+  if (!user) {
+    throw new AppError('User account not found.', StatusCodes.UNAUTHORIZED);
+  }
+  if (user.isBlocked) {
+    throw new AppError('Account suspended. Contact support.', StatusCodes.FORBIDDEN);
+  }
+
+  const { accessToken, refreshToken } = generateTokenPair(user);
+  user.refreshTokens = [hashToken(refreshToken), ...(user.refreshTokens || [])].slice(0, MAX_ACTIVE_REFRESH_TOKENS);
+  user.lastLogin = new Date();
+  await user.save({ validateBeforeSave: false });
+
+  return {
+    user: user.toJSON(),
+    accessToken,
+    refreshToken,
+  };
+}
+
 module.exports = {
   register,
   login,
@@ -279,4 +461,8 @@ module.exports = {
   refreshAccessToken,
   logout,
   changePassword,
+  getOAuthStatus,
+  getGoogleAuthUrl,
+  handleGoogleCallback,
+  exchangeOAuthCode,
 };

@@ -24,7 +24,7 @@ app.use(helmet());
 // Return a predictable client error for disallowed browser origins.
 app.use((req, res, next) => {
   const origin = req.get('Origin');
-  if (origin && !env.CORS_ORIGINS_LIST.includes(origin)) {
+  if (origin && !env.isAllowedOrigin(origin)) {
     return res.status(StatusCodes.FORBIDDEN).json({
       success: false,
       message: 'Origin not allowed',

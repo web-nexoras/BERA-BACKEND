@@ -1,6 +1,7 @@
 'use strict';
 
 const { StatusCodes } = require('http-status-codes');
+const env = require('../../config/env');
 const asyncHandler = require('../../utils/asyncHandler');
 const { successResponse, createdResponse, errorResponse } = require('../../utils/apiResponse');
 const authService = require('./auth.service');
@@ -62,6 +63,47 @@ const changePassword = asyncHandler(async (req, res) => {
   return successResponse(res, 'Password changed. Please log in again.');
 });
 
+const getOAuthProviders = asyncHandler(async (_req, res) => {
+  const providers = authService.getOAuthStatus();
+  return successResponse(res, 'OAuth providers retrieved.', providers);
+});
+
+const googleLogin = asyncHandler(async (req, res) => {
+  const nextPath = typeof req.query.next === 'string' ? req.query.next : '/account';
+  const requestedOrigin = typeof req.query.origin === 'string' ? req.query.origin : undefined;
+  const result = authService.getGoogleAuthUrl(nextPath, requestedOrigin);
+  if (!result.configured || !result.url) {
+    return res.redirect(`${result.frontendOrigin}/sign-in?oauth_error=google_not_configured`);
+  }
+  return res.redirect(result.url);
+});
+
+const googleCallback = asyncHandler(async (req, res) => {
+  const fallbackOrigin = env.FRONTEND_URL.replace(/\/$/, '');
+  if (req.query.error || !req.query.code) {
+    const reason = encodeURIComponent(String(req.query.error || 'access_denied'));
+    return res.redirect(`${fallbackOrigin}/sign-in?oauth_error=${reason}`);
+  }
+  try {
+    const { exchangeCode, nextPath, frontendOrigin } = await authService.handleGoogleCallback({
+      code: req.query.code,
+      state: req.query.state,
+    });
+    const callbackUrl = new URL(`${frontendOrigin}/api/auth/google/callback`);
+    callbackUrl.searchParams.set('code', exchangeCode);
+    callbackUrl.searchParams.set('next', nextPath);
+    return res.redirect(callbackUrl.toString());
+  } catch (err) {
+    const reason = encodeURIComponent(err.message || 'oauth_failed');
+    return res.redirect(`${fallbackOrigin}/sign-in?oauth_error=${reason}`);
+  }
+});
+
+const exchangeOAuthCode = asyncHandler(async (req, res) => {
+  const result = await authService.exchangeOAuthCode(req.body.code);
+  return successResponse(res, 'Logged in with Google successfully.', result);
+});
+
 module.exports = {
   register,
   login,
@@ -73,4 +115,8 @@ module.exports = {
   refreshToken,
   logout,
   changePassword,
+  getOAuthProviders,
+  googleLogin,
+  googleCallback,
+  exchangeOAuthCode,
 };

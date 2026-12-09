@@ -80,6 +80,10 @@ const optionalRefreshTokenBody = z
   .optional()
   .default({});
 
+const oauthExchangeSchema = z.object({
+  code: z.string({ error: 'Authorization code is required' }).trim().min(1, 'Authorization code is required'),
+});
+
 module.exports = {
   registerSchema,
   loginSchema,
@@ -92,4 +96,5 @@ module.exports = {
   changePasswordSchema,
   refreshTokenSchema: optionalRefreshTokenBody,
   logoutSchema: optionalRefreshTokenBody,
+  oauthExchangeSchema,
 };

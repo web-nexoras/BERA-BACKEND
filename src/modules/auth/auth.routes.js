@@ -18,7 +18,13 @@ const {
   refreshTokenSchema,
   logoutSchema,
   resendVerificationSchema,
+  oauthExchangeSchema,
 } = require('./auth.validation');
+
+router.get('/oauth/providers', authController.getOAuthProviders);
+router.get('/google', authController.googleLogin);
+router.get('/google/callback', authController.googleCallback);
+router.post('/oauth/exchange', validateBody(oauthExchangeSchema), authController.exchangeOAuthCode);
 
 router.post('/register', validateBody(registerSchema), authController.register);
 

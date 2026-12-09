@@ -64,7 +64,9 @@ const envSchema = z.object({
   TRUST_PROXY: z.coerce.number().int().nonnegative().default(1),
   APP_URL: z.string().url().default('http://localhost:5000'),
   FRONTEND_URL: z.string().url().default('http://localhost:3000'),
-  CORS_ORIGINS: z.string().default('http://localhost:3000'),
+  CORS_ORIGINS: z.string().default(
+    'http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://127.0.0.1:3000,http://127.0.0.1:3001,http://127.0.0.1:3002,http://127.0.0.1:3003',
+  ),
 
   MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
 
@@ -72,6 +74,10 @@ const envSchema = z.object({
   JWT_REFRESH_SECRET: z.string().min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
+
+  GOOGLE_CLIENT_ID: optionalString(''),
+  GOOGLE_CLIENT_SECRET: optionalString(''),
+  GOOGLE_CALLBACK_URL: optionalUrl(),
 
   REDIS_HOST: z.string().default('127.0.0.1'),
   REDIS_PORT: z.coerce.number().int().positive().default(6379),
@@ -174,6 +180,16 @@ env.CORS_ORIGINS_LIST = Array.from(new Set([
   ...env.CORS_ORIGINS.split(',').map((origin) => origin.trim().replace(/\/$/, '')).filter(Boolean),
   ...(frontendOrigin ? [frontendOrigin] : []),
 ]));
+
+env.isAllowedOrigin = (origin) => {
+  if (!origin) return true;
+  const normalized = String(origin).trim().replace(/\/$/, '');
+  if (env.CORS_ORIGINS_LIST.includes(normalized)) return true;
+  if (env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized)) {
+    return true;
+  }
+  return false;
+};
 
 env.EMAIL_PROVIDER_SELECTED = env.EMAIL_PROVIDER === 'auto'
   ? (env.BREVO_API_KEY ? 'brevo' : 'smtp')

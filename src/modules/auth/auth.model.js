@@ -22,10 +22,12 @@ const userSchema = new mongoose.Schema(
     },
     password: {
       type: String,
-      required: [true, "Password is required"],
+      required: [function () { return this.authProvider !== "google"; }, "Password is required"],
       minlength: 8,
       select: false,
     },
+    authProvider: { type: String, enum: ["local", "google"], default: "local" },
+    googleId: { type: String, default: null, index: true },
     role: { type: String, enum: ["customer", "admin"], default: "customer" },
 
     isEmailVerified: { type: Boolean, default: false },
@@ -63,7 +65,7 @@ userSchema.index({ role: 1 });
 userSchema.index({ createdAt: -1 });
 
 userSchema.pre("save", async function () {
-  if (!this.isModified("password")) return;
+  if (!this.isModified("password") || !this.password) return;
   this.password = await bcrypt.hash(
     this.password,
     env.BCRYPT_SALT_ROUNDS || 12,
@@ -71,6 +73,7 @@ userSchema.pre("save", async function () {
 });
 
 userSchema.methods.comparePassword = function (candidate) {
+  if (!this.password) return false;
   return bcrypt.compare(candidate, this.password);
 };
 

@@ -16,6 +16,43 @@ process.on('uncaughtException', (err) => {
   process.exit(1);
 });
 
+async function listenWithPortFallback(startPort, maxAttempts = 10) {
+  let port = startPort;
+  const allowFallback = !env.IS_PRODUCTION;
+
+  for (let attempt = 0; attempt < (allowFallback ? maxAttempts : 1); attempt += 1, port += 1) {
+    try {
+      const server = await new Promise((resolve, reject) => {
+        const srv = app.listen(port, () => resolve(srv));
+        srv.once('error', (err) => reject(err));
+      });
+      return { server, port };
+    } catch (err) {
+      if (allowFallback && err.code === 'EADDRINUSE' && attempt < maxAttempts - 1) {
+        logger.warn(`Port ${port} is in use, trying port ${port + 1}...`);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error(`No available port found starting at ${startPort}`);
+}
+
+function syncLocalPortUrls(initialPort, boundPort) {
+  if (initialPort === boundPort) return;
+  const from = `:${initialPort}`;
+  const to = `:${boundPort}`;
+  env.PORT = boundPort;
+  if (typeof env.APP_URL === 'string' && env.APP_URL.includes(from)) {
+    env.APP_URL = env.APP_URL.replace(from, to);
+  }
+  for (const key of ['GOOGLE_CALLBACK_URL', 'SSLCOMMERZ_SUCCESS_URL', 'SSLCOMMERZ_FAIL_URL', 'SSLCOMMERZ_CANCEL_URL', 'SSLCOMMERZ_IPN_URL']) {
+    if (typeof env[key] === 'string' && env[key].includes(from)) {
+      env[key] = env[key].replace(from, to);
+    }
+  }
+}
+
 async function bootstrap() {
   try {
     await connectDB();
@@ -27,12 +64,14 @@ async function bootstrap() {
       logger.warn('Shipping zone seeding skipped', { error: seedErr.message });
     }
 
-    const server = app.listen(env.PORT, () => {
-      logger.info(`BERA FASHION Backend running on port ${env.PORT}`);
-      logger.info(`   Environment : ${env.NODE_ENV}`);
-      logger.info(`   API Base    : ${env.APP_URL}/api/v1`);
-      if (env.SWAGGER_ENABLED) logger.info(`   API Docs    : ${env.APP_URL}/api-docs`);
-    });
+    const initialPort = env.PORT;
+    const { server, port: boundPort } = await listenWithPortFallback(initialPort);
+    syncLocalPortUrls(initialPort, boundPort);
+
+    logger.info(`BERA FASHION Backend running on port ${boundPort}`);
+    logger.info(`   Environment : ${env.NODE_ENV}`);
+    logger.info(`   API Base    : ${env.APP_URL}/api/v1`);
+    if (env.SWAGGER_ENABLED) logger.info(`   API Docs    : ${env.APP_URL}/api-docs`);
 
     initJobs();
 

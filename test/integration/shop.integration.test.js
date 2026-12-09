@@ -61,6 +61,7 @@ let replSet;
 let originalAxiosPost;
 let originalAxiosGet;
 let validationPayload;
+let googleOAuthMock = null;
 let fixtureCounter = 0;
 
 before(async () => {
@@ -72,9 +73,17 @@ before(async () => {
   axios.post = async (url) => {
     if (url.includes('/gwprocess/')) return { data: { status: 'SUCCESS', GatewayPageURL: 'https://gateway.test/session', sessionkey: 'session-key' } };
     if (url.includes('api.brevo.com')) return { data: { messageId: 'email-mocked' } };
+    if (url.includes('oauth2.googleapis.com/token')) {
+      return { data: { access_token: googleOAuthMock?.accessToken || 'google-access-token' } };
+    }
     throw new Error(`Unexpected axios POST ${url}`);
   };
-  axios.get = async () => ({ data: validationPayload });
+  axios.get = async (url) => {
+    if (typeof url === 'string' && url.includes('googleapis.com/oauth2/v3/userinfo')) {
+      return { data: googleOAuthMock?.profile || {} };
+    }
+    return { data: validationPayload };
+  };
 });
 
 beforeEach(async () => {
@@ -85,6 +94,7 @@ beforeEach(async () => {
   ]);
   settingsService.invalidateSettingsCache();
   validationPayload = null;
+  googleOAuthMock = null;
   sentEmails.length = 0;
   shouldFailEmailSend = false;
 });
@@ -365,4 +375,95 @@ test('disposable email signup is blocked, unverified login is blocked, and produ
   const byCategorySlug = await request(app).get(`/api/v1/categories/${category.slug}`);
   assert.equal(byCategorySlug.status, 200, JSON.stringify(byCategorySlug.body));
   assert.equal(byCategorySlug.body.data._id, String(category._id));
+});
+
+test('Google OAuth provider status, authorization redirect, callback, token exchange, and passwordless guard', async () => {
+  const prevClientId = env.GOOGLE_CLIENT_ID;
+  const prevClientSecret = env.GOOGLE_CLIENT_SECRET;
+  const prevCallbackUrl = env.GOOGLE_CALLBACK_URL;
+
+  try {
+    env.GOOGLE_CLIENT_ID = '';
+    env.GOOGLE_CLIENT_SECRET = '';
+
+    const disabledProviders = await request(app).get('/api/v1/auth/oauth/providers');
+    assert.equal(disabledProviders.status, 200);
+    assert.equal(disabledProviders.body.data.google, false);
+
+    const unconfiguredRedirect = await request(app).get('/api/v1/auth/google');
+    assert.equal(unconfiguredRedirect.status, 302);
+    assert.match(unconfiguredRedirect.headers.location, /\/sign-in\?oauth_error=google_not_configured$/);
+
+    env.GOOGLE_CLIENT_ID = 'google-test-client-id';
+    env.GOOGLE_CLIENT_SECRET = 'google-test-client-secret';
+    env.GOOGLE_CALLBACK_URL = 'http://localhost:5000/api/v1/auth/google/callback';
+
+    const enabledProviders = await request(app).get('/api/v1/auth/oauth/providers');
+    assert.equal(enabledProviders.status, 200);
+    assert.equal(enabledProviders.body.data.google, true);
+
+    const healthRes = await request(app).get('/api/v1/health');
+    assert.equal(healthRes.status, 200);
+    assert.equal(healthRes.body.service, 'bera-fashion-api');
+
+    const corsAllowedRes = await request(app)
+      .get('/api/v1/health')
+      .set('Origin', 'http://localhost:3001');
+    assert.equal(corsAllowedRes.status, 200);
+
+    const authRedirect = await request(app).get('/api/v1/auth/google?next=/checkout&origin=http://localhost:3001');
+    assert.equal(authRedirect.status, 302);
+    const googleUrl = new URL(authRedirect.headers.location);
+    assert.equal(googleUrl.origin, 'https://accounts.google.com');
+    const state = googleUrl.searchParams.get('state');
+    assert.ok(state);
+
+    googleOAuthMock = {
+      accessToken: 'mock-google-token',
+      profile: {
+        sub: 'google-sub-12345',
+        email: 'oauth-shopper@example.test',
+        email_verified: true,
+        name: 'OAuth Shopper',
+        picture: 'https://lh3.googleusercontent.com/a/default-user',
+      },
+    };
+
+    const callbackRes = await request(app)
+      .get('/api/v1/auth/google/callback')
+      .query({ code: 'auth-code-123', state });
+    assert.equal(callbackRes.status, 302);
+
+    const frontendCallback = new URL(callbackRes.headers.location);
+    assert.equal(frontendCallback.origin, 'http://localhost:3001');
+    assert.equal(frontendCallback.pathname, '/api/auth/google/callback');
+    assert.equal(frontendCallback.searchParams.get('next'), '/checkout');
+    const exchangeCode = frontendCallback.searchParams.get('code');
+    assert.ok(exchangeCode);
+
+    const exchangeRes = await request(app)
+      .post('/api/v1/auth/oauth/exchange')
+      .send({ code: exchangeCode });
+    assert.equal(exchangeRes.status, 200, JSON.stringify(exchangeRes.body));
+    assert.equal(exchangeRes.body.data.user.email, 'oauth-shopper@example.test');
+    assert.equal(exchangeRes.body.data.user.authProvider, 'google');
+    assert.equal(exchangeRes.body.data.user.isEmailVerified, true);
+    assert.ok(exchangeRes.body.data.accessToken);
+    assert.ok(exchangeRes.body.data.refreshToken);
+
+    const changePwRes = await request(app)
+      .put('/api/v1/auth/change-password')
+      .set('Authorization', `Bearer ${exchangeRes.body.data.accessToken}`)
+      .send({
+        currentPassword: 'Password@123',
+        newPassword: 'NewPassword@123',
+        confirmPassword: 'NewPassword@123',
+      });
+    assert.equal(changePwRes.status, 400);
+    assert.match(changePwRes.body.message, /Google sign-in/i);
+  } finally {
+    env.GOOGLE_CLIENT_ID = prevClientId;
+    env.GOOGLE_CLIENT_SECRET = prevClientSecret;
+    env.GOOGLE_CALLBACK_URL = prevCallbackUrl;
+  }
 });

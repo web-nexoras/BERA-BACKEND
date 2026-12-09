@@ -8,7 +8,9 @@ const router = express.Router();
 router.get('/health', (req, res) => {
   res.json({
     success: true,
+    service: 'bera-fashion-api',
     message: 'BERA FASHION API is running',
+    port: env.PORT,
     timestamp: new Date().toISOString(),
     environment: env.NODE_ENV,
   });
