@@ -18,25 +18,31 @@ const logger = require('../utils/logger');
 
 const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
 const BREVO_ACCOUNT_URL = 'https://api.brevo.com/v3/account';
-const REQUEST_TIMEOUT_MS = 10_000;
+const REQUEST_TIMEOUT_MS = 6_500;
 
 const provider = env.EMAIL_PROVIDER_SELECTED;
+const hasSmtpCredentials = Boolean(env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS);
+const hasBrevoCredentials = Boolean(env.BREVO_API_KEY && (env.EMAIL_FROM || env.SMTP_USER));
+
+function createSmtpTransport(port = env.SMTP_PORT) {
+  if (!hasSmtpCredentials) return null;
+  return nodemailer.createTransport({
+    host: env.SMTP_HOST,
+    port,
+    secure: port === 465,
+    auth: {
+      user: env.SMTP_USER,
+      pass: env.SMTP_PASS.replace(/\s+/g, ''),
+    },
+    connectionTimeout: REQUEST_TIMEOUT_MS,
+    greetingTimeout: REQUEST_TIMEOUT_MS,
+    socketTimeout: REQUEST_TIMEOUT_MS,
+  });
+}
 
 // Gmail App Passwords are often pasted with spaces; strip whitespace so SMTP auth succeeds.
-const smtpTransport = provider === 'smtp'
-  ? nodemailer.createTransport({
-      host: env.SMTP_HOST,
-      port: env.SMTP_PORT,
-      secure: env.SMTP_PORT === 465,
-      auth: {
-        user: env.SMTP_USER,
-        pass: env.SMTP_PASS.replace(/\s+/g, ''),
-      },
-      connectionTimeout: REQUEST_TIMEOUT_MS,
-      greetingTimeout: REQUEST_TIMEOUT_MS,
-      socketTimeout: REQUEST_TIMEOUT_MS,
-    })
-  : null;
+const smtpTransport = createSmtpTransport(env.SMTP_PORT);
+const smtpSslFallbackTransport = env.SMTP_PORT !== 465 ? createSmtpTransport(465) : null;
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -49,7 +55,7 @@ function escapeHtml(value) {
 }
 
 function getSender() {
-  const email = env.EMAIL_FROM || (provider === 'smtp' ? env.SMTP_USER : '');
+  const email = env.EMAIL_FROM || env.SMTP_USER || '';
   if (!email) {
     throw new Error('EMAIL_FROM is not configured. Set it to a verified sender address.');
   }
@@ -126,9 +132,12 @@ async function sendViaBrevo({ from, recipient, subject, html, text }) {
   }
 }
 
-async function sendViaSmtp({ from, recipient, subject, html, text }) {
+async function sendViaSmtp({ from, recipient, subject, html, text }, transport = smtpTransport) {
+  if (!transport) {
+    throw new Error('SMTP transport is not configured.');
+  }
   const replyToAddress = env.EMAIL_SUPPORT_ADDRESS || from.email;
-  await smtpTransport.sendMail({
+  await transport.sendMail({
     from: { name: from.name, address: from.email },
     replyTo: replyToAddress,
     to: recipient.name ? { name: recipient.name, address: recipient.email } : recipient.email,
@@ -145,19 +154,60 @@ async function sendViaSmtp({ from, recipient, subject, html, text }) {
   });
 }
 
+function isSmtpNetworkError(error) {
+  const code = String(error?.code || '').toUpperCase();
+  const msg = String(error?.message || '').toLowerCase();
+  return (
+    ['ETIMEDOUT', 'ECONNREFUSED', 'ECONNRESET', 'ESOCKET', 'ENETUNREACH', 'EHOSTUNREACH'].includes(code) ||
+    msg.includes('timeout') ||
+    msg.includes('connection')
+  );
+}
+
 /**
- * Sends a single email using the active provider (`brevo` or `smtp`).
+ * Sends a single email using the active provider (`brevo` or `smtp`) with resilient fallbacks.
  */
 async function sendEmail({ to, subject, html, text }) {
   const from = getSender();
   const recipient = normalizeRecipient(to);
   const plainText = text || subject;
+  const msg = { from, recipient, subject, html, text: plainText };
 
   try {
     if (provider === 'brevo') {
-      await sendViaBrevo({ from, recipient, subject, html, text: plainText });
+      try {
+        await sendViaBrevo(msg);
+      } catch (brevoErr) {
+        if (env.EMAIL_PROVIDER === 'auto' && smtpTransport) {
+          logger.warn('Brevo failed, falling back to SMTP', { error: brevoErr.message });
+          await sendViaSmtp(msg, smtpTransport);
+        } else {
+          throw brevoErr;
+        }
+      }
     } else {
-      await sendViaSmtp({ from, recipient, subject, html, text: plainText });
+      try {
+        await sendViaSmtp(msg, smtpTransport);
+      } catch (smtpErr) {
+        if (isSmtpNetworkError(smtpErr) && smtpSslFallbackTransport) {
+          logger.warn(`SMTP port ${env.SMTP_PORT} failed (${smtpErr.code || smtpErr.message}); retrying SSL port 465`);
+          try {
+            await sendViaSmtp(msg, smtpSslFallbackTransport);
+          } catch (sslErr) {
+            if (env.EMAIL_PROVIDER === 'auto' && hasBrevoCredentials) {
+              logger.warn('SMTP port 465 failed, falling back to Brevo HTTP API', { error: sslErr.message });
+              await sendViaBrevo(msg);
+            } else {
+              throw sslErr;
+            }
+          }
+        } else if (env.EMAIL_PROVIDER === 'auto' && hasBrevoCredentials) {
+          logger.warn('SMTP delivery failed, falling back to Brevo HTTP API', { error: smtpErr.message });
+          await sendViaBrevo(msg);
+        } else {
+          throw smtpErr;
+        }
+      }
     }
     logger.info('Email sent', { provider, to: recipient.email, subject });
   } catch (error) {
@@ -167,6 +217,9 @@ async function sendEmail({ to, subject, html, text }) {
       subject,
       code: error.code,
       error: error.message,
+      hint: provider === 'smtp' && isSmtpNetworkError(error)
+        ? 'Cloud hosts (e.g. Render) often block SMTP 587/465; configure BREVO_API_KEY + EMAIL_FROM to send over HTTPS 443.'
+        : undefined,
     });
     throw error;
   }
