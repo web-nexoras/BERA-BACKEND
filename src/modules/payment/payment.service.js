@@ -45,65 +45,166 @@ const verifyIPNHash = (ipnData) => {
   }
 };
 
+const SSL_GATEWAY_TIMEOUT_MS = 25_000;
+
+const sanitizeGatewayText = (value, fallback, maxLen = 80) => {
+  const cleaned = String(value ?? '')
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
+  return (cleaned || fallback).slice(0, maxLen);
+};
+
+const resolveAllowedFrontendUrl = (candidateOrigin) => {
+  if (!candidateOrigin) return env.FRONTEND_URL;
+  try {
+    const parsed = new URL(String(candidateOrigin));
+    const origin = parsed.origin;
+    if (env.isAllowedOrigin(origin)) return origin;
+  } catch {
+    // Ignore malformed origin values.
+  }
+  return env.FRONTEND_URL;
+};
+
+const resolveFrontendRedirectUrl = (payment, path, params = {}) => {
+  const base = resolveAllowedFrontendUrl(payment?.gatewayResponse?.frontendUrl);
+  const url = new URL(path.startsWith('/') ? path : `/${path}`, base);
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      url.searchParams.set(key, String(value));
+    }
+  }
+  return url.toString();
+};
+
+const isLocalHttpUrl = (value) => {
+  if (!value) return false;
+  try {
+    const { hostname } = new URL(String(value));
+    return hostname === 'localhost' || hostname === '127.0.0.1';
+  } catch {
+    return false;
+  }
+};
+
 // Create the payment session and return its gateway URL.
-const initSSLCommerzPayment = async (order, user) => {
+const initSSLCommerzPayment = async (order, user, options = {}) => {
   const Order = getOrder();
   const Payment = getPayment();
 
+  const totalAmount = Number(order?.pricing?.total ?? 0);
+  if (!Number.isFinite(totalAmount) || totalAmount < 10) {
+    throw new AppError('SSLCommerz online payment requires a minimum order total of BDT 10.', StatusCodes.BAD_REQUEST);
+  }
+
   const tranId = generateTranId();
   const baseUrl = getSSLBase();
+  const returnOrigin = resolveAllowedFrontendUrl(options.returnOrigin);
+  const useLocalCallbacks = env.NODE_ENV !== 'production' && isLocalHttpUrl(options.callbackBaseUrl);
+  const callbackOrigin = useLocalCallbacks ? options.callbackBaseUrl.replace(/\/$/, '') : env.APP_URL.replace(/\/$/, '');
+
+  const successUrl = useLocalCallbacks
+    ? `${callbackOrigin}/api/v1/payments/sslcommerz/success`
+    : (env.SSLCOMMERZ_SUCCESS_URL || `${callbackOrigin}/api/v1/payments/sslcommerz/success`);
+  const failUrl = useLocalCallbacks
+    ? `${callbackOrigin}/api/v1/payments/sslcommerz/fail`
+    : (env.SSLCOMMERZ_FAIL_URL || `${callbackOrigin}/api/v1/payments/sslcommerz/fail`);
+  const cancelUrl = useLocalCallbacks
+    ? `${callbackOrigin}/api/v1/payments/sslcommerz/cancel`
+    : (env.SSLCOMMERZ_CANCEL_URL || `${callbackOrigin}/api/v1/payments/sslcommerz/cancel`);
+  const ipnUrl = env.SSLCOMMERZ_IPN_URL || `${callbackOrigin}/api/v1/payments/sslcommerz/ipn`;
+
+  const customerName = sanitizeGatewayText(order.shippingAddress?.recipientName || user?.name, 'Customer', 50);
+  const customerEmail = sanitizeGatewayText(
+    user?.email || order.shippingAddress?.email || order.guestEmail,
+    'customer@berafashion.com',
+    80,
+  );
+  const customerPhone = sanitizeGatewayText(order.shippingAddress?.phone || user?.phone, '01700000000', 20);
+  const streetLine = sanitizeGatewayText(order.shippingAddress?.addressLine1, 'Dhaka', 100);
+  const cityName = sanitizeGatewayText(order.shippingAddress?.city, 'Dhaka', 50);
+  const divisionName = sanitizeGatewayText(order.shippingAddress?.division, 'Dhaka', 50);
+  const postcode = sanitizeGatewayText(order.shippingAddress?.postalCode, '1000', 16);
 
   const payload = new URLSearchParams({
     store_id: env.SSLCOMMERZ_STORE_ID,
     store_passwd: env.SSLCOMMERZ_STORE_PASS,
-    total_amount: order.pricing.total.toFixed(2),
+    total_amount: totalAmount.toFixed(2),
     currency: 'BDT',
     tran_id: tranId,
-    success_url: env.SSLCOMMERZ_SUCCESS_URL || `${env.APP_URL}/api/v1/payments/sslcommerz/success`,
-    fail_url: env.SSLCOMMERZ_FAIL_URL || `${env.APP_URL}/api/v1/payments/sslcommerz/fail`,
-    cancel_url: env.SSLCOMMERZ_CANCEL_URL || `${env.APP_URL}/api/v1/payments/sslcommerz/cancel`,
-    ipn_url: env.SSLCOMMERZ_IPN_URL || `${env.APP_URL}/api/v1/payments/sslcommerz/ipn`,
-    cus_name: user.name || 'Customer',
-    cus_email: user.email,
-    cus_add1: order.shippingAddress?.addressLine1 || 'N/A',
-    cus_add2: order.shippingAddress?.addressLine2 || '',
-    cus_city: order.shippingAddress?.city || 'Dhaka',
-    cus_state: order.shippingAddress?.division || 'Dhaka',
-    cus_postcode: order.shippingAddress?.postalCode || '1000',
+    success_url: successUrl,
+    fail_url: failUrl,
+    cancel_url: cancelUrl,
+    ipn_url: ipnUrl,
+    cus_name: customerName,
+    cus_email: customerEmail,
+    cus_add1: streetLine,
+    cus_add2: sanitizeGatewayText(order.shippingAddress?.addressLine2, '', 100),
+    cus_city: cityName,
+    cus_state: divisionName,
+    cus_postcode: postcode,
     cus_country: 'Bangladesh',
-    cus_phone: user.phone || '01700000000',
-    ship_name: user.name || 'Customer',
-    ship_add1: order.shippingAddress?.addressLine1 || 'N/A',
-    ship_city: order.shippingAddress?.city || 'Dhaka',
-    ship_state: order.shippingAddress?.division || 'Dhaka',
-    ship_postcode: order.shippingAddress?.postalCode || '1000',
+    cus_phone: customerPhone,
+    ship_name: customerName,
+    ship_add1: streetLine,
+    ship_city: cityName,
+    ship_state: divisionName,
+    ship_postcode: postcode,
     ship_country: 'Bangladesh',
     shipping_method: 'Courier',
     num_of_item: String(order.items?.length || 1),
     product_name: 'BERA FASHION Order',
     product_category: 'Fashion & Clothing',
     product_profile: 'general',
-    product_amount: order.pricing.total.toFixed(2),
+    product_amount: totalAmount.toFixed(2),
     value_a: String(order._id),
+    value_b: returnOrigin,
   });
 
-  logger.info('Initiating SSLCommerz payment', { tranId, orderId: order._id });
+  logger.info('Initiating SSLCommerz payment', { tranId, orderId: order._id, successUrl });
 
-  const response = await axios.post(
-    `${baseUrl}/gwprocess/v4/api.php`,
-    payload.toString(),
-    { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 10_000 },
-  );
+  let response;
+  try {
+    response = await axios.post(
+      `${baseUrl}/gwprocess/v4/api.php`,
+      payload.toString(),
+      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: SSL_GATEWAY_TIMEOUT_MS },
+    );
+  } catch (err) {
+    logger.error('SSLCommerz HTTP request failed', { tranId, orderId: order._id, err: err.message });
+    throw new AppError(
+      'Unable to reach SSLCommerz payment gateway right now. Please try again in a moment.',
+      StatusCodes.BAD_GATEWAY,
+    );
+  }
 
   const { data } = response;
-  if (!data || data.status !== 'SUCCESS') {
+  if (!data || data.status !== 'SUCCESS' || !data.GatewayPageURL) {
+    const gatewayReason = sanitizeGatewayText(data?.failedreason, '', 140);
     logger.error('SSLCommerz init failed', { data });
-    throw new AppError('Payment gateway initialization failed. Please try again.', StatusCodes.BAD_GATEWAY);
+    throw new AppError(
+      gatewayReason
+        ? `SSLCommerz rejected the session: ${gatewayReason}`
+        : 'Payment gateway initialization failed. Please try again.',
+      StatusCodes.BAD_GATEWAY,
+    );
   }
 
   await Payment.findOneAndUpdate(
     { order: order._id },
-    { $set: { order: order._id, user: user._id, method: 'sslcommerz', amount: order.pricing.total, currency: 'BDT', status: 'pending', transactionId: tranId, gatewayResponse: { sessionkey: data.sessionkey } }, $unset: { valId: 1 } },
+    {
+      $set: {
+        order: order._id,
+        user: user?._id || order.user || null,
+        method: 'sslcommerz',
+        amount: totalAmount,
+        currency: 'BDT',
+        status: 'pending',
+        transactionId: tranId,
+        gatewayResponse: { sessionkey: data.sessionkey, frontendUrl: returnOrigin },
+      },
+      $unset: { valId: 1 },
+    },
     { upsert: true, returnDocument: 'after' },
   );
 
@@ -113,7 +214,7 @@ const initSSLCommerzPayment = async (order, user) => {
   return { gatewayUrl: data.GatewayPageURL, tranId };
 };
 
-const initiatePaymentForOrder = async (userId, orderId) => {
+const initiatePaymentForOrder = async (userId, orderId, options = {}) => {
   const Order = getOrder();
   const order = await Order.findOne({
     _id: orderId, user: userId, paymentMethod: 'sslcommerz', orderStatus: 'pending',
@@ -124,11 +225,11 @@ const initiatePaymentForOrder = async (userId, orderId) => {
   const User = require('../auth/auth.model');
   const user = await User.findById(userId);
   if (!user) throw new AppError('User not found.', StatusCodes.NOT_FOUND);
-  return initSSLCommerzPayment(order, user);
+  return initSSLCommerzPayment(order, user, options);
 };
 
 // Validate SSLCommerz callbacks before marking paid.
-const verifySSLCommerzPayment = async (sslData) => {
+const verifySSLCommerzPayment = async (sslData, options = {}) => {
   const Order = getOrder();
   const Payment = getPayment();
   const { tran_id, val_id, status } = sslData;
@@ -142,11 +243,13 @@ const verifySSLCommerzPayment = async (sslData) => {
   if (!order) return result(false, null, payment, 'order_not_found');
   if (payment.status === 'completed') return result(true, order, payment, 'already_completed');
 
-  if (!verifyIPNHash(sslData)) {
-    logger.warn('IPN hash verification failed � callback rejected', { tran_id });
+  const hasSignature = Boolean(sslData?.verify_sign && sslData?.verify_key);
+  if ((options.requireSignature || hasSignature) && !verifyIPNHash(sslData)) {
+    logger.warn('IPN hash verification failed - callback rejected', { tran_id });
     return result(false, order, payment, 'invalid_ipn_hash');
   }
-  if (!['VALID', 'VALIDATED'].includes(status) || !val_id) {
+  const normalizedStatus = String(status || '').trim().toUpperCase();
+  if (!['VALID', 'VALIDATED', 'SUCCESS'].includes(normalizedStatus) || !val_id) {
     await _markPaymentFailed(payment, order, sslData, 'Payment status invalid from SSLCommerz');
     return result(false, order, payment, 'invalid_callback_status');
   }
@@ -155,7 +258,7 @@ const verifySSLCommerzPayment = async (sslData) => {
   try {
     validationResp = await axios.get(`${getSSLBase()}/validator/api/validationserverAPI.php`, {
       params: { val_id, store_id: env.SSLCOMMERZ_STORE_ID, store_passwd: env.SSLCOMMERZ_STORE_PASS, v: 1, format: 'json' },
-      timeout: 10_000,
+      timeout: SSL_GATEWAY_TIMEOUT_MS,
     });
   } catch (err) {
     logger.error('SSLCommerz validation API error', { err: err.message });
@@ -193,9 +296,20 @@ const verifySSLCommerzPayment = async (sslData) => {
     return result(false, order, payment, 'val_id_already_used');
   }
 
+  const persistedFrontendUrl = payment.gatewayResponse?.frontendUrl;
   const updatedPayment = await Payment.findOneAndUpdate(
-    { _id: payment._id, status: 'pending' },
-    { $set: { status: 'completed', paidAt: new Date(), valId: val_id, gatewayResponse: validationData } },
+    { _id: payment._id, status: { $in: ['pending', 'failed'] } },
+    {
+      $set: {
+        status: 'completed',
+        paidAt: new Date(),
+        valId: val_id,
+        gatewayResponse: {
+          ...validationData,
+          ...(persistedFrontendUrl ? { frontendUrl: persistedFrontendUrl } : {}),
+        },
+      },
+    },
     { returnDocument: 'after', runValidators: true },
   );
   if (!updatedPayment) {
@@ -396,6 +510,6 @@ const _markPaymentFailed = async (payment, order, sslData, reason) => {
 };
 module.exports = {
   initSSLCommerzPayment, initiatePaymentForOrder, verifySSLCommerzPayment,
-  handleSSLCommerzFail, handleSSLCommerzCancel,
+  handleSSLCommerzFail, handleSSLCommerzCancel, resolveFrontendRedirectUrl,
   confirmCODOrder, getPaymentByOrder, getMyTransactions, getAllTransactions, processRefund,
 };

@@ -11,10 +11,10 @@ const { initPaymentSchema, paymentQuerySchema, refundSchema } = require('./payme
 router.post('/initiate', authenticate, validateBody(initPaymentSchema), paymentController.initiatePayment);
 router.get('/my-transactions', authenticate, validateQuery(paymentQuerySchema), paymentController.getMyTransactions);
 
-// SSLCommerz callbacks (no auth - called by SSLCommerz servers)
-router.post('/sslcommerz/success', paymentController.sslcommerzSuccess);
-router.post('/sslcommerz/fail', paymentController.sslcommerzFail);
-router.post('/sslcommerz/cancel', paymentController.sslcommerzCancel);
+// SSLCommerz callbacks (no auth - called by SSLCommerz servers / browser redirects)
+router.all('/sslcommerz/success', paymentController.sslcommerzSuccess);
+router.all('/sslcommerz/fail', paymentController.sslcommerzFail);
+router.all('/sslcommerz/cancel', paymentController.sslcommerzCancel);
 router.post('/sslcommerz/ipn', paymentController.sslcommerzIPN);
 
 router.get('/admin/all', authenticate, isAdmin, validateQuery(paymentQuerySchema), paymentController.getAllTransactions);

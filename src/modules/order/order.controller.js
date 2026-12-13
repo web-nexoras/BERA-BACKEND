@@ -7,7 +7,12 @@ const { successResponse, paginatedResponse } = require('../../utils/apiResponse'
 
 const checkout = asyncHandler(async (req, res) => {
   const userId = req.user ? (req.user._id || req.user.id) : null;
-  const result = await orderService.checkout(userId, req.sessionId, req.body);
+  const host = req.get('host');
+  const paymentOptions = {
+    returnOrigin: req.get('x-frontend-origin') || req.get('origin') || req.get('referer') || '',
+    callbackBaseUrl: host ? `${req.protocol}://${host}` : undefined,
+  };
+  const result = await orderService.checkout(userId, req.sessionId, req.body, paymentOptions);
   return successResponse(res, 'Order placed successfully', result, StatusCodes.CREATED);
 });
 

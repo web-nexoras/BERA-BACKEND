@@ -31,7 +31,7 @@ function isDuplicateOrderNumberError(err) {
 }
 
 // Reserve stock and create the order atomically.
-async function checkout(userId, sessionId, data) {
+async function checkout(userId, sessionId, data, paymentOptions = {}) {
   const { shippingAddress, paymentMethod, couponCode, notes } = data;
   const Settings = require('../admin/settings.model');
   const settings = await Settings.getSettings();
@@ -145,21 +145,36 @@ async function checkout(userId, sessionId, data) {
   const clearQuery = userId ? { user: userId } : { sessionId };
   await Cart.findOneAndUpdate(clearQuery, { items: [], appliedCoupon: null });
 
-  try {
-    if (userId) {
-      const User = require('../auth/auth.model');
-      const user = await User.findById(userId);
-      await emailService.sendOrderConfirmationEmail(user, order);
-    } else if (shippingAddress.email) {
-      await emailService.sendOrderConfirmationEmail({ name: shippingAddress.recipientName, email: shippingAddress.email }, order);
+  const sendConfirmationEmailSafely = async () => {
+    try {
+      if (userId) {
+        const User = require('../auth/auth.model');
+        const user = await User.findById(userId);
+        if (user) await emailService.sendOrderConfirmationEmail(user, order);
+      } else if (shippingAddress.email) {
+        await emailService.sendOrderConfirmationEmail(
+          { name: shippingAddress.recipientName, email: shippingAddress.email },
+          order,
+        );
+      }
+    } catch (e) {
+      logger.error('Failed to send order confirmation email', { error: e.message });
     }
-  } catch (e) {
-    logger.error('Failed to send order confirmation email', { error: e.message });
+  };
+
+  // Send COD confirmation immediately; SSLCommerz sends confirmation after gateway verification.
+  if (paymentMethod !== 'sslcommerz') {
+    if (process.env.NODE_ENV === 'test') {
+      await sendConfirmationEmailSafely();
+    } else {
+      void sendConfirmationEmailSafely();
+    }
   }
 
   logger.info('Order placed', { orderId: order._id, orderNumber: order.orderNumber, paymentMethod });
   let paymentUrl = null;
   let paymentInitFailed = false;
+  let paymentInitError = null;
   if (paymentMethod === 'sslcommerz') {
     try {
       const paymentService = require('../payment/payment.service');
@@ -170,15 +185,16 @@ async function checkout(userId, sessionId, data) {
       } else {
         user = { name: shippingAddress.recipientName, email: shippingAddress.email, phone: shippingAddress.phone };
       }
-      const initialized = await paymentService.initSSLCommerzPayment(order, user);
+      const initialized = await paymentService.initSSLCommerzPayment(order, user, paymentOptions);
       paymentUrl = initialized.gatewayUrl;
       payment.transactionId = initialized.tranId;
     } catch (err) {
       paymentInitFailed = true;
-      logger.error('SSLCommerz initialization failed after order commit; client can retry payment', { orderId: order._id, error: err.message });
+      paymentInitError = err?.message || 'Unable to connect to SSLCommerz payment gateway right now.';
+      logger.error('SSLCommerz initialization failed after order commit; client can retry payment', { orderId: order._id, error: paymentInitError });
     }
   }
-  return { order, payment, paymentUrl, paymentInitFailed };
+  return { order, payment, paymentUrl, paymentInitFailed, paymentInitError };
 }
 
 async function getOrders(userId, query = {}) {

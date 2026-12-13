@@ -467,3 +467,82 @@ test('Google OAuth provider status, authorization redirect, callback, token exch
     env.GOOGLE_CALLBACK_URL = prevCallbackUrl;
   }
 });
+
+test('SSLCommerz retry initiation and POST/GET callbacks preserve frontend origin and orderId', async () => {
+  const user = await makeUser();
+  const { product, variant } = await makeCatalog({ price: 250, stock: 8 });
+  await putCart({ user, product, variant, quantity: 2 });
+
+  const prevPost = axios.post;
+  axios.post = async (url) => {
+    if (url.includes('/gwprocess/')) {
+      return { data: { status: 'FAILED', failedreason: 'Gateway maintenance' } };
+    }
+    return prevPost(url);
+  };
+
+  try {
+    const failedCheckout = await request(app)
+      .post('/api/v1/orders/checkout')
+      .set('Authorization', bearer(user))
+      .set('X-Frontend-Origin', 'http://localhost:3001')
+      .send(checkoutBody('sslcommerz'));
+    assert.equal(failedCheckout.status, 201, JSON.stringify(failedCheckout.body));
+    assert.equal(failedCheckout.body.data.paymentInitFailed, true);
+    assert.match(failedCheckout.body.data.paymentInitError, /Gateway maintenance/i);
+    assert.equal(failedCheckout.body.data.paymentUrl, null);
+
+    axios.post = prevPost;
+    const orderId = failedCheckout.body.data.order._id;
+
+    const retryInit = await request(app)
+      .post('/api/v1/payments/initiate')
+      .set('Authorization', bearer(user))
+      .set('X-Frontend-Origin', 'http://localhost:3001')
+      .send({ orderId });
+    assert.equal(retryInit.status, 200, JSON.stringify(retryInit.body));
+    assert.equal(retryInit.body.data.gatewayUrl, 'https://gateway.test/session');
+    const firstTranId = retryInit.body.data.tranId;
+
+    const failCallback = await request(app)
+      .post('/api/v1/payments/sslcommerz/fail')
+      .type('form')
+      .send({ tran_id: firstTranId, status: 'FAILED' });
+    assert.equal(failCallback.status, 302);
+    const failRedirect = new URL(failCallback.headers.location);
+    assert.equal(failRedirect.origin, 'http://localhost:3001');
+    assert.equal(failRedirect.pathname, '/order/failed');
+    assert.equal(failRedirect.searchParams.get('orderId'), String(orderId));
+
+    // Customer retries payment after earlier failure.
+    const secondRetry = await request(app)
+      .post('/api/v1/payments/initiate')
+      .set('Authorization', bearer(user))
+      .set('X-Frontend-Origin', 'http://localhost:3001')
+      .send({ orderId });
+    assert.equal(secondRetry.status, 200, JSON.stringify(secondRetry.body));
+    const retryTranId = secondRetry.body.data.tranId;
+    const payment = await Payment.findOne({ order: orderId });
+
+    validationPayload = {
+      status: 'VALID',
+      tran_id: retryTranId,
+      amount: Number(payment.amount).toFixed(2),
+      currency_type: 'BDT',
+    };
+    const successCallback = await request(app)
+      .get('/api/v1/payments/sslcommerz/success')
+      .query({ tran_id: retryTranId, val_id: 'VAL-RETRY-SUCCESS', status: 'VALID' });
+    assert.equal(successCallback.status, 302);
+    const successRedirect = new URL(successCallback.headers.location);
+    assert.equal(successRedirect.origin, 'http://localhost:3001');
+    assert.equal(successRedirect.pathname, '/order/success');
+    assert.equal(successRedirect.searchParams.get('orderId'), String(orderId));
+
+    const updatedOrder = await Order.findById(orderId);
+    assert.equal(updatedOrder.paymentStatus, 'paid');
+    assert.equal(updatedOrder.orderStatus, 'confirmed');
+  } finally {
+    axios.post = prevPost;
+  }
+});
