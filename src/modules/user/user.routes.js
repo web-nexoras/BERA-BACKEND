@@ -11,6 +11,8 @@ router.use(authenticate);
 
 router.get('/profile', userController.getProfile);
 router.put('/profile', validateBody(updateProfileSchema), userController.updateProfile);
+router.post('/profile/avatar', userController.uploadAvatar);
+router.delete('/profile/avatar', userController.removeAvatar);
 router.get('/addresses', userController.getAddresses);
 router.post('/addresses', validateBody(addAddressSchema), userController.addAddress);
 router.put('/addresses/:addressId', validateParams(addressIdSchema), validateBody(updateAddressSchema), userController.updateAddress);

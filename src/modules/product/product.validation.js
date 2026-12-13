@@ -10,9 +10,36 @@ const {
   requireAtLeastOneField,
 } = require('../../utils/validation');
 
-const nonNegativePrice = z.coerce
-  .number({ error: 'Must be a number' })
-  .nonnegative('Value cannot be negative');
+const emptyToUndefined = (val) => (val === '' || val === null ? undefined : val);
+
+const nonNegativePrice = z.preprocess(
+  emptyToUndefined,
+  z.coerce
+    .number({
+      error: (issue) => (issue.input === undefined ? 'Required' : 'Must be a valid number'),
+    })
+    .nonnegative('Value cannot be negative'),
+);
+
+const nonNegativeInt = (label = 'Value') =>
+  z.preprocess(
+    emptyToUndefined,
+    z.coerce
+      .number({
+        error: (issue) => (issue.input === undefined ? `${label} is required` : `${label} must be an integer`),
+      })
+      .int(`${label} must be an integer`)
+      .min(0, `${label} cannot be negative`),
+  );
+
+const optionalNonNegativeNumber = (label = 'Value') =>
+  z.preprocess(
+    emptyToUndefined,
+    z.coerce
+      .number({ error: `${label} must be a valid number` })
+      .min(0, `${label} cannot be negative`)
+      .optional(),
+  );
 
 const createProductSchema = z.object({
   name: z
@@ -74,10 +101,10 @@ const variantSchema = z.object({
     .toUpperCase(),
   price: nonNegativePrice,
   regularPrice: nonNegativePrice,
-  costPrice: nonNegativePrice.optional().default(0),
-  stock: z.coerce.number().int('Stock must be an integer').min(0, 'Stock cannot be negative'),
-  lowStockThreshold: z.coerce.number().int().min(0).optional().default(5),
-  weight: z.coerce.number().min(0).optional().default(0),
+  costPrice: optionalNonNegativeNumber('Cost price'),
+  stock: nonNegativeInt('Stock'),
+  lowStockThreshold: nonNegativeInt('Low stock threshold').optional().default(5),
+  weight: optionalNonNegativeNumber('Weight'),
 });
 
 const addVariantsSchema = z.object({
@@ -137,6 +164,19 @@ const productImageParamsSchema = z.object({
   imageId: objectId('image ID'),
 });
 
+const statusToggleSchema = z.object({
+  status: z.enum(['draft', 'active', 'inactive', 'out_of_stock']),
+});
+
+const bulkDeleteProductsSchema = z.object({
+  ids: z.array(objectId('product ID')).min(1, 'Select at least one product').max(100, 'Cannot delete more than 100 products at once'),
+});
+
+const reorderImagesSchema = z.object({
+  imageIds: z.array(objectId('image ID')).min(1, 'At least one image ID is required'),
+  mainImageId: objectId('main image ID').optional(),
+});
+
 module.exports = {
   createProductSchema,
   updateProductSchema,
@@ -148,4 +188,7 @@ module.exports = {
   productIdOrSlugSchema,
   productVariantParamsSchema,
   productImageParamsSchema,
+  statusToggleSchema,
+  bulkDeleteProductsSchema,
+  reorderImagesSchema,
 };

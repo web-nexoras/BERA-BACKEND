@@ -27,8 +27,7 @@ const createCouponSchema = z
     minimumOrderAmount: z
       .number()
       .min(0, 'Minimum order amount cannot be negative')
-      .optional()
-      .default(0),
+      .optional(),
     maximumDiscount: z
       .number()
       .positive('Maximum discount must be positive')

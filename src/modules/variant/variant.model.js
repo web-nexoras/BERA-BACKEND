@@ -39,13 +39,11 @@ const productVariantSchema = new mongoose.Schema(
     },
     costPrice: {
       type: Number,
-      default: 0,
       min: [0, "Cost price cannot be negative"],
     },
     stock: {
       type: Number,
       required: [true, "Stock quantity is required"],
-      default: 0,
       min: [0, "Stock cannot be negative"],
     },
     lowStockThreshold: {
@@ -55,7 +53,7 @@ const productVariantSchema = new mongoose.Schema(
     },
     isActive: { type: Boolean, default: true },
     images: { type: [variantImageSchema], default: [] },
-    weight: { type: Number, default: 0, min: [0, "Weight cannot be negative"] }, // grams
+    weight: { type: Number, min: [0, "Weight cannot be negative"] }, // grams
   },
   {
     timestamps: true,

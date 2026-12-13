@@ -64,6 +64,12 @@ function errorMiddleware(err, req, res, next) { // eslint-disable-line no-unused
     error = handleJWTError();
   } else if (err.name === 'TokenExpiredError') {
     error = handleJWTExpiredError();
+  } else if (err.name === 'MulterError') {
+    const message =
+      err.code === 'LIMIT_FILE_SIZE'
+        ? 'Uploaded file exceeds the maximum allowed size'
+        : err.message || 'File upload failed';
+    error = new AppError(message, StatusCodes.BAD_REQUEST);
   }
 
   const statusCode = error.statusCode || StatusCodes.INTERNAL_SERVER_ERROR;

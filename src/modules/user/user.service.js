@@ -3,6 +3,7 @@
 const { StatusCodes } = require('http-status-codes');
 const User = require('../auth/auth.model');
 const Address = require('./user.model');
+const { uploadImage, deleteImage } = require('../../config/cloudinary');
 const AppError = require('../../utils/AppError');
 const logger = require('../../utils/logger');
 
@@ -13,13 +14,54 @@ async function getProfile(userId) {
 }
 
 async function updateProfile(userId, data) {
+  const payload = { ...data };
+  if (payload.phone === '') payload.phone = null;
   const user = await User.findByIdAndUpdate(
     userId,
-    data,
+    payload,
     { returnDocument: 'after', runValidators: true },
   );
   if (!user) throw new AppError('User not found', StatusCodes.NOT_FOUND);
   return user;
+}
+
+async function uploadAvatar(userId, file) {
+  const user = await User.findById(userId).select('+avatarPublicId');
+  if (!user) throw new AppError('User not found', StatusCodes.NOT_FOUND);
+
+  const previousPublicId = user.avatarPublicId;
+  const result = await uploadImage(file.buffer, `bera/avatars/${userId}`);
+  user.avatar = result.url;
+  user.avatarPublicId = result.publicId;
+  await user.save();
+
+  if (previousPublicId) {
+    try {
+      await deleteImage(previousPublicId);
+    } catch (err) {
+      logger.warn('Failed deleting previous avatar from Cloudinary', { error: err.message, publicId: previousPublicId });
+    }
+  }
+  return User.findById(userId).lean();
+}
+
+async function removeAvatar(userId) {
+  const user = await User.findById(userId).select('+avatarPublicId');
+  if (!user) throw new AppError('User not found', StatusCodes.NOT_FOUND);
+
+  const previousPublicId = user.avatarPublicId;
+  user.avatar = null;
+  user.avatarPublicId = null;
+  await user.save();
+
+  if (previousPublicId) {
+    try {
+      await deleteImage(previousPublicId);
+    } catch (err) {
+      logger.warn('Failed deleting removed avatar from Cloudinary', { error: err.message, publicId: previousPublicId });
+    }
+  }
+  return User.findById(userId).lean();
 }
 
 async function getAddresses(userId) {
@@ -63,4 +105,4 @@ async function setDefaultAddress(userId, addressId) {
   return address;
 }
 
-module.exports = { getProfile, updateProfile, getAddresses, addAddress, updateAddress, deleteAddress, setDefaultAddress };
+module.exports = { getProfile, updateProfile, uploadAvatar, removeAvatar, getAddresses, addAddress, updateAddress, deleteAddress, setDefaultAddress };

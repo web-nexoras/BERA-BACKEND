@@ -15,6 +15,9 @@ const {
   productIdOrSlugSchema,
   productVariantParamsSchema,
   productImageParamsSchema,
+  statusToggleSchema,
+  bulkDeleteProductsSchema,
+  reorderImagesSchema,
 } = require('./product.validation');
 
 const router = express.Router();
@@ -28,7 +31,16 @@ router.get('/:id', optionalAuth, validateParams(productIdOrSlugSchema), productC
 router.get('/:id/related', validateParams(productIdOrSlugSchema), productController.getRelatedProducts);
 
 // Admin product management routes
+router.post('/bulk-delete', authenticate, isAdmin, validateBody(bulkDeleteProductsSchema), productController.bulkDeleteProducts);
 router.post('/', authenticate, isAdmin, validateBody(createProductSchema), productController.createProduct);
+router.patch(
+  '/:id/status',
+  authenticate,
+  isAdmin,
+  validateParams(productIdSchema),
+  validateBody(statusToggleSchema),
+  productController.updateProductStatus,
+);
 router.put(
   '/:id',
   authenticate,
@@ -71,6 +83,21 @@ router.post(
   isAdmin,
   validateParams(productIdSchema),
   productController.uploadProductImages,
+);
+router.put(
+  '/:id/images/reorder',
+  authenticate,
+  isAdmin,
+  validateParams(productIdSchema),
+  validateBody(reorderImagesSchema),
+  productController.reorderProductImages,
+);
+router.put(
+  '/:id/images/:imageId',
+  authenticate,
+  isAdmin,
+  validateParams(productImageParamsSchema),
+  productController.replaceProductImage,
 );
 router.delete(
   '/:id/images/:imageId',

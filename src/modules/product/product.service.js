@@ -375,8 +375,92 @@ async function deleteProductImage(productId, imageId) {
   await Promise.all([del(`product:${productId}`), del(`product:${product.slug}`), delByPattern('products:*')]);
 }
 
+async function updateProductStatus(productId, status) {
+  const product = await Product.findOneAndUpdate(
+    { _id: productId, isDeleted: false },
+    { $set: { status, isActive: status === 'active' } },
+    { returnDocument: 'after', runValidators: true },
+  );
+  if (!product) throw new AppError('Product not found', StatusCodes.NOT_FOUND);
+  await Promise.all([del(`product:${productId}`), del(`product:${product.slug}`), delByPattern('products:*')]);
+  return product;
+}
+
+async function bulkDeleteProducts(ids) {
+  const results = { deleted: [], failed: [] };
+  for (const id of ids) {
+    try {
+      await deleteProduct(id);
+      results.deleted.push(id);
+    } catch (err) {
+      results.failed.push({ id, message: err.message });
+    }
+  }
+  await delByPattern('products:*');
+  return results;
+}
+
+async function reorderProductImages(productId, imageIds, mainImageId) {
+  const product = await Product.findOne({ _id: productId, isDeleted: false });
+  if (!product) throw new AppError('Product not found', StatusCodes.NOT_FOUND);
+
+  const byId = new Map(product.images.map((img) => [img._id.toString(), img]));
+  const ordered = [];
+  for (const id of imageIds) {
+    const img = byId.get(String(id));
+    if (img) {
+      ordered.push(img);
+      byId.delete(String(id));
+    }
+  }
+  for (const remaining of byId.values()) {
+    ordered.push(remaining);
+  }
+  if (!ordered.length) throw new AppError('No matching images found', StatusCodes.BAD_REQUEST);
+
+  const resolvedMainId = mainImageId && ordered.some((i) => i._id.toString() === String(mainImageId))
+    ? String(mainImageId)
+    : ordered[0]._id.toString();
+
+  ordered.forEach((img) => {
+    img.isMain = img._id.toString() === resolvedMainId;
+  });
+  product.images = ordered;
+  await product.save();
+  await Promise.all([del(`product:${productId}`), del(`product:${product.slug}`), delByPattern('products:*')]);
+  return product.images;
+}
+
+async function replaceProductImage(productId, imageId, file) {
+  const product = await Product.findOne({ _id: productId, isDeleted: false });
+  if (!product) throw new AppError('Product not found', StatusCodes.NOT_FOUND);
+
+  const imageIndex = product.images.findIndex((img) => img._id.toString() === imageId);
+  if (imageIndex === -1) throw new AppError('Image not found', StatusCodes.NOT_FOUND);
+
+  const oldImage = product.images[imageIndex];
+  const uploaded = await uploadImage(file.buffer, `bera/products/${productId}`);
+  product.images[imageIndex] = {
+    url: uploaded.url,
+    publicId: uploaded.publicId,
+    isMain: oldImage.isMain,
+  };
+  await product.save();
+  if (oldImage.publicId) {
+    try {
+      await deleteImage(oldImage.publicId);
+    } catch (err) {
+      logger.warn('Failed deleting replaced product image from Cloudinary', { error: err.message, publicId: oldImage.publicId });
+    }
+  }
+  await Promise.all([del(`product:${productId}`), del(`product:${product.slug}`), delByPattern('products:*')]);
+  return product.images;
+}
+
 module.exports = {
   getProducts, getProductById, getFeaturedProducts, getNewArrivals, getBestSellers,
   getRelatedProducts, createProduct, updateProduct, deleteProduct,
-  addVariants, updateVariant, deleteVariant, uploadProductImages, deleteProductImage,
+  updateProductStatus, bulkDeleteProducts,
+  addVariants, updateVariant, deleteVariant,
+  uploadProductImages, deleteProductImage, reorderProductImages, replaceProductImage,
 };

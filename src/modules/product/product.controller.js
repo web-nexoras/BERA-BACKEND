@@ -109,6 +109,45 @@ const deleteProductImage = asyncHandler(async (req, res) => {
   return successResponse(res, 'Image deleted successfully');
 });
 
+const uploadSingleProductImageMiddleware = require('multer')({
+  storage: require('multer').memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) cb(null, true);
+    else cb(new (require('../../utils/AppError'))('Only JPEG, PNG, and WebP images are allowed', StatusCodes.BAD_REQUEST), false);
+  },
+}).single('image');
+
+const updateProductStatus = asyncHandler(async (req, res) => {
+  const product = await productService.updateProductStatus(req.params.id, req.body.status);
+  return successResponse(res, 'Product status updated successfully', product);
+});
+
+const bulkDeleteProducts = asyncHandler(async (req, res) => {
+  const result = await productService.bulkDeleteProducts(req.body.ids);
+  return successResponse(res, `${result.deleted.length} product(s) deleted successfully`, result);
+});
+
+const reorderProductImages = asyncHandler(async (req, res) => {
+  const images = await productService.reorderProductImages(
+    req.params.id,
+    req.body.imageIds,
+    req.body.mainImageId,
+  );
+  return successResponse(res, 'Images reordered successfully', images);
+});
+
+const replaceProductImage = [
+  uploadSingleProductImageMiddleware,
+  asyncHandler(async (req, res) => {
+    if (!req.file) {
+      return res.status(StatusCodes.BAD_REQUEST).json({ success: false, message: 'No replacement image provided' });
+    }
+    const images = await productService.replaceProductImage(req.params.id, req.params.imageId, req.file);
+    return successResponse(res, 'Image replaced successfully', images);
+  }),
+];
+
 module.exports = {
   getProducts,
   getProductById,
@@ -119,9 +158,13 @@ module.exports = {
   createProduct,
   updateProduct,
   deleteProduct,
+  updateProductStatus,
+  bulkDeleteProducts,
   addVariants,
   updateVariant,
   deleteVariant,
   uploadProductImages,
   deleteProductImage,
+  reorderProductImages,
+  replaceProductImage,
 };

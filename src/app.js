@@ -59,6 +59,7 @@ const generalLimiter = rateLimit({
   max: env.RATE_LIMIT_MAX_REQUESTS,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: () => env.NODE_ENV === 'test',
   message: { success: false, message: 'Too many requests from this IP, please try again later.' },
 });
 
@@ -68,6 +69,7 @@ const authLimiter = rateLimit({
   max: env.AUTH_RATE_LIMIT_MAX,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: () => env.NODE_ENV === 'test',
   message: { success: false, message: 'Too many authentication attempts. Please try again in 15 minutes.' },
 });
 
@@ -76,6 +78,7 @@ const orderTrackingLimiter = rateLimit({
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: () => env.NODE_ENV === 'test',
   message: { success: false, message: 'Too many order tracking attempts. Please try again later.' },
 });
 
@@ -84,6 +87,7 @@ const verificationLimiter = rateLimit({
   max: 5,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: () => env.NODE_ENV === 'test',
   message: { success: false, message: 'Too many verification attempts. Please try again later.' },
 });
 

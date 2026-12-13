@@ -33,7 +33,9 @@ const userSchema = new mongoose.Schema(
     isEmailVerified: { type: Boolean, default: false },
     isBlocked: { type: Boolean, default: false },
     avatar: { type: String, default: null },
+    avatarPublicId: { type: String, default: null, select: false },
     phone: { type: String, default: null },
+    bio: { type: String, trim: true, maxlength: 500, default: '' },
 
     // Exclude tokens from responses.
     emailVerificationToken: { type: String, select: false },

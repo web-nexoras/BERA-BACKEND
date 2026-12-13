@@ -11,6 +11,7 @@
     "start:prod": "node scripts/start-prod.js",
     "db:sync-cart-indexes": "node scripts/sync-cart-indexes.js",
     "create-admin": "node scripts/create-admin.js",
+    "seed:demo": "node scripts/seed-demo.js",
     "email:check": "node scripts/check-email.js"
   },
   "keywords": [
