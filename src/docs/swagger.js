@@ -88,14 +88,14 @@ const swaggerSpec = {
         type: "object",
         required: ["name", "email", "password"],
         properties: {
-          name: { type: "string", example: "John Doe" },
+          name: { type: "string", example: "Customer Name" },
           email: {
             type: "string",
             format: "email",
-            example: "john@example.com",
+            example: "customer@berafashion.com",
           },
-          password: { type: "string", minLength: 8, example: "MyPass@123" },
-          phone: { type: "string", example: "01712345678" },
+          password: { type: "string", minLength: 8, example: "********" },
+          phone: { type: "string", example: "01700000000" },
         },
       },
       LoginRequest: {
@@ -105,9 +105,9 @@ const swaggerSpec = {
           email: {
             type: "string",
             format: "email",
-            example: "john@example.com",
+            example: "customer@berafashion.com",
           },
-          password: { type: "string", example: "MyPass@123" },
+          password: { type: "string", example: "********" },
         },
       },
       AuthResponse: {

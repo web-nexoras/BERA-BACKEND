@@ -1,0 +1,7 @@
+scripts/
+test/
+logs/
+*.md
+.env
+.env.*
+!.env.example
