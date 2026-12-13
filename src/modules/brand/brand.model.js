@@ -20,6 +20,7 @@ const brandSchema = new mongoose.Schema(
       default: "",
     },
     logo: { type: String, default: "" },
+    logoPublicId: { type: String, default: "", select: false },
     website: { type: String, trim: true, default: "" },
     isActive: { type: Boolean, default: true },
   },

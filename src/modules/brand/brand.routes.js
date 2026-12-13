@@ -15,5 +15,7 @@ router.get('/:id', validateParams(brandIdOrSlugSchema), brandController.getBrand
 router.post('/', authenticate, isAdmin, validateBody(createBrandSchema), brandController.createBrand);
 router.put('/:id', authenticate, isAdmin, validateParams(brandIdSchema), validateBody(updateBrandSchema), brandController.updateBrand);
 router.delete('/:id', authenticate, isAdmin, validateParams(brandIdSchema), brandController.deleteBrand);
+router.post('/:id/logo', authenticate, isAdmin, validateParams(brandIdSchema), brandController.uploadBrandLogo);
+router.delete('/:id/logo', authenticate, isAdmin, validateParams(brandIdSchema), brandController.removeBrandLogo);
 
 module.exports = router;

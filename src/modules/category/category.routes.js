@@ -16,5 +16,7 @@ router.get('/:id', validateParams(categoryIdOrSlugSchema), categoryController.ge
 router.post('/', authenticate, isAdmin, validateBody(createCategorySchema), categoryController.createCategory);
 router.put('/:id', authenticate, isAdmin, validateParams(categoryIdSchema), validateBody(updateCategorySchema), categoryController.updateCategory);
 router.delete('/:id', authenticate, isAdmin, validateParams(categoryIdSchema), categoryController.deleteCategory);
+router.post('/:id/image', authenticate, isAdmin, validateParams(categoryIdSchema), categoryController.uploadCategoryImage);
+router.delete('/:id/image', authenticate, isAdmin, validateParams(categoryIdSchema), categoryController.removeCategoryImage);
 
 module.exports = router;

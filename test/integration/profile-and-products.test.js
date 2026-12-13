@@ -57,6 +57,7 @@ const app = require('../../src/app');
 const User = require('../../src/modules/auth/auth.model');
 const Category = require('../../src/modules/category/category.model');
 const Product = require('../../src/modules/product/product.model');
+const Brand = require('../../src/modules/brand/brand.model');
 const ProductVariant = require('../../src/modules/variant/variant.model');
 const Order = require('../../src/modules/order/order.model');
 const redis = require('../../src/config/redis');
@@ -341,4 +342,50 @@ test('product APIs: validation errors, no forced 0 defaults, multi-image reorder
     .get(`/api/v1/orders/${orderA._id}`)
     .set('Authorization', `Bearer ${tokenB}`);
   assert.ok([403, 404].includes(isoRes.status));
+});
+
+test('category and brand image upload/replace/delete APIs', async () => {
+  const admin = new User({
+    name: 'Admin User',
+    email: 'catadmin@gmail.com',
+    role: 'admin',
+    isEmailVerified: true,
+  });
+  admin.password = 'Admin@1234';
+  await admin.save();
+  const adminToken = signToken(admin);
+
+  const catRes = await request(app)
+    .post('/api/v1/categories')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ name: 'Winter Cardigans', description: 'Soft warm cardigans' });
+  assert.equal(catRes.status, 201);
+  const catId = catRes.body.data._id;
+
+  const catImgRes = await request(app)
+    .post(`/api/v1/categories/${catId}/image`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .attach('image', Buffer.from([0x89, 0x50, 0x4e, 0x47]), { filename: 'cat.png', contentType: 'image/png' });
+  assert.equal(catImgRes.status, 200);
+  assert.match(catImgRes.body.data.image, /https:\/\/res\.cloudinary\.com/);
+
+  const delCatImgRes = await request(app)
+    .delete(`/api/v1/categories/${catId}/image`)
+    .set('Authorization', `Bearer ${adminToken}`);
+  assert.equal(delCatImgRes.status, 200);
+  assert.equal(delCatImgRes.body.data.image, '');
+
+  const brandRes = await request(app)
+    .post('/api/v1/brands')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ name: 'Bera Heritage' });
+  assert.equal(brandRes.status, 201);
+  const brandId = brandRes.body.data._id;
+
+  const brandLogoRes = await request(app)
+    .post(`/api/v1/brands/${brandId}/logo`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .attach('logo', Buffer.from([0x89, 0x50, 0x4e, 0x47]), { filename: 'logo.png', contentType: 'image/png' });
+  assert.equal(brandLogoRes.status, 200);
+  assert.match(brandLogoRes.body.data.logo, /https:\/\/res\.cloudinary\.com/);
 });

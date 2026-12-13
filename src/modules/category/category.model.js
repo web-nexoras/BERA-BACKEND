@@ -20,6 +20,7 @@ const categorySchema = new mongoose.Schema(
       default: "",
     },
     image: { type: String, default: "" },
+    imagePublicId: { type: String, default: "", select: false },
     parent: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Category",

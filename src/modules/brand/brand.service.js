@@ -2,6 +2,7 @@
 
 const Brand = require('./brand.model');
 const { get, set, delByPattern } = require('../../config/redis');
+const { uploadImage, deleteImage } = require('../../config/cloudinary');
 const env = require('../../config/env');
 const AppError = require('../../utils/AppError');
 const logger = require('../../utils/logger');
@@ -67,7 +68,7 @@ async function updateBrand(id, data) {
 }
 
 async function deleteBrand(id) {
-  const brand = await Brand.findById(id);
+  const brand = await Brand.findById(id).select('+logoPublicId');
   if (!brand) throw new AppError('Brand not found', StatusCodes.NOT_FOUND);
 
   // Lazy-load to avoid a circular dependency.
@@ -77,9 +78,58 @@ async function deleteBrand(id) {
     throw new AppError(`Cannot delete: ${productCount} product(s) are assigned to this brand.`, StatusCodes.BAD_REQUEST);
   }
 
+  if (brand.logoPublicId) {
+    try {
+      await deleteImage(brand.logoPublicId);
+    } catch (err) {
+      logger.warn('Failed deleting brand logo from Cloudinary', { error: err.message });
+    }
+  }
+
   await Brand.findByIdAndDelete(id);
   logger.info('Brand deleted', { id, name: brand.name });
   await delByPattern(CACHE_KEYS.PATTERN);
 }
 
-module.exports = { getBrands, getBrandById, createBrand, updateBrand, deleteBrand };
+async function uploadBrandLogo(id, file) {
+  const brand = await Brand.findById(id).select('+logoPublicId');
+  if (!brand) throw new AppError('Brand not found', StatusCodes.NOT_FOUND);
+
+  const previousPublicId = brand.logoPublicId;
+  const uploaded = await uploadImage(file.buffer, `bera/brands/${id}`);
+  brand.logo = uploaded.url;
+  brand.logoPublicId = uploaded.publicId;
+  await brand.save();
+
+  if (previousPublicId) {
+    try {
+      await deleteImage(previousPublicId);
+    } catch (err) {
+      logger.warn('Failed deleting previous brand logo from Cloudinary', { error: err.message });
+    }
+  }
+  await delByPattern(CACHE_KEYS.PATTERN);
+  return Brand.findById(id).lean();
+}
+
+async function removeBrandLogo(id) {
+  const brand = await Brand.findById(id).select('+logoPublicId');
+  if (!brand) throw new AppError('Brand not found', StatusCodes.NOT_FOUND);
+
+  const previousPublicId = brand.logoPublicId;
+  brand.logo = '';
+  brand.logoPublicId = '';
+  await brand.save();
+
+  if (previousPublicId) {
+    try {
+      await deleteImage(previousPublicId);
+    } catch (err) {
+      logger.warn('Failed deleting removed brand logo from Cloudinary', { error: err.message });
+    }
+  }
+  await delByPattern(CACHE_KEYS.PATTERN);
+  return Brand.findById(id).lean();
+}
+
+module.exports = { getBrands, getBrandById, createBrand, updateBrand, deleteBrand, uploadBrandLogo, removeBrandLogo };

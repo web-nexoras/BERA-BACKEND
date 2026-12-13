@@ -2,6 +2,7 @@
 
 const Category = require('./category.model');
 const { get, set, delByPattern } = require('../../config/redis');
+const { uploadImage, deleteImage } = require('../../config/cloudinary');
 const env = require('../../config/env');
 const AppError = require('../../utils/AppError');
 const logger = require('../../utils/logger');
@@ -33,6 +34,18 @@ async function getCategories(query = {}) {
     .populate('parent', 'name slug')
     .sort({ sortOrder: 1, name: 1 })
     .lean();
+
+  if (categories.length) {
+    const Product = require('../product/product.model');
+    const counts = await Product.aggregate([
+      { $match: { isDeleted: false, status: 'active' } },
+      { $group: { _id: '$category', count: { $sum: 1 } } },
+    ]);
+    const countMap = new Map(counts.map((c) => [String(c._id), c.count]));
+    categories.forEach((cat) => {
+      cat.productCount = countMap.get(String(cat._id)) ?? 0;
+    });
+  }
 
   await set(cacheKey, categories, CACHE_TTL());
   return categories;
@@ -102,7 +115,7 @@ async function updateCategory(id, data) {
 }
 
 async function deleteCategory(id) {
-  const category = await Category.findById(id);
+  const category = await Category.findById(id).select('+imagePublicId');
   if (!category) throw new AppError('Category not found', StatusCodes.NOT_FOUND);
 
   const subcategoryCount = await Category.countDocuments({ parent: id });
@@ -117,9 +130,58 @@ async function deleteCategory(id) {
     throw new AppError(`Cannot delete: ${productCount} product(s) are assigned to this category.`, StatusCodes.BAD_REQUEST);
   }
 
+  if (category.imagePublicId) {
+    try {
+      await deleteImage(category.imagePublicId);
+    } catch (err) {
+      logger.warn('Failed deleting category image from Cloudinary', { error: err.message });
+    }
+  }
+
   await Category.findByIdAndDelete(id);
   logger.info('Category deleted', { id, name: category.name });
   await delByPattern(CACHE_KEYS.PATTERN);
+}
+
+async function uploadCategoryImage(id, file) {
+  const category = await Category.findById(id).select('+imagePublicId');
+  if (!category) throw new AppError('Category not found', StatusCodes.NOT_FOUND);
+
+  const previousPublicId = category.imagePublicId;
+  const uploaded = await uploadImage(file.buffer, `bera/categories/${id}`);
+  category.image = uploaded.url;
+  category.imagePublicId = uploaded.publicId;
+  await category.save();
+
+  if (previousPublicId) {
+    try {
+      await deleteImage(previousPublicId);
+    } catch (err) {
+      logger.warn('Failed deleting previous category image from Cloudinary', { error: err.message });
+    }
+  }
+  await delByPattern(CACHE_KEYS.PATTERN);
+  return Category.findById(id).lean();
+}
+
+async function removeCategoryImage(id) {
+  const category = await Category.findById(id).select('+imagePublicId');
+  if (!category) throw new AppError('Category not found', StatusCodes.NOT_FOUND);
+
+  const previousPublicId = category.imagePublicId;
+  category.image = '';
+  category.imagePublicId = '';
+  await category.save();
+
+  if (previousPublicId) {
+    try {
+      await deleteImage(previousPublicId);
+    } catch (err) {
+      logger.warn('Failed deleting removed category image from Cloudinary', { error: err.message });
+    }
+  }
+  await delByPattern(CACHE_KEYS.PATTERN);
+  return Category.findById(id).lean();
 }
 
 async function getCategoryTree() {
@@ -149,4 +211,13 @@ async function getCategoryTree() {
   return tree;
 }
 
-module.exports = { getCategories, getCategoryById, createCategory, updateCategory, deleteCategory, getCategoryTree };
+module.exports = {
+  getCategories,
+  getCategoryById,
+  createCategory,
+  updateCategory,
+  deleteCategory,
+  getCategoryTree,
+  uploadCategoryImage,
+  removeCategoryImage,
+};

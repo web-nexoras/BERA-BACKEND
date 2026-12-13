@@ -4,6 +4,10 @@ const { StatusCodes } = require('http-status-codes');
 const categoryService = require('./category.service');
 const { successResponse } = require('../../utils/apiResponse');
 const asyncHandler = require('../../utils/asyncHandler');
+const AppError = require('../../utils/AppError');
+const { createSingleImageMiddleware } = require('../../utils/uploadMiddleware');
+
+const uploadCategoryImageMiddleware = createSingleImageMiddleware({ fieldName: 'image', maxBytes: 5 * 1024 * 1024 });
 
 const getCategories = asyncHandler(async (req, res) => {
   const categories = await categoryService.getCategories({
@@ -38,4 +42,29 @@ const deleteCategory = asyncHandler(async (req, res) => {
   return successResponse(res, 'Category deleted successfully');
 });
 
-module.exports = { getCategories, getCategoryTree, getCategoryById, createCategory, updateCategory, deleteCategory };
+const uploadCategoryImage = [
+  uploadCategoryImageMiddleware,
+  asyncHandler(async (req, res) => {
+    if (!req.file) {
+      throw new AppError('Please select a category image file to upload', StatusCodes.BAD_REQUEST);
+    }
+    const category = await categoryService.uploadCategoryImage(req.params.id, req.file);
+    return successResponse(res, 'Category image uploaded successfully', category);
+  }),
+];
+
+const removeCategoryImage = asyncHandler(async (req, res) => {
+  const category = await categoryService.removeCategoryImage(req.params.id);
+  return successResponse(res, 'Category image removed successfully', category);
+});
+
+module.exports = {
+  getCategories,
+  getCategoryTree,
+  getCategoryById,
+  createCategory,
+  updateCategory,
+  deleteCategory,
+  uploadCategoryImage,
+  removeCategoryImage,
+};
