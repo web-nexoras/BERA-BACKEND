@@ -79,7 +79,7 @@ const googleLogin = asyncHandler(async (req, res) => {
 });
 
 const googleCallback = asyncHandler(async (req, res) => {
-  const fallbackOrigin = env.FRONTEND_URL.replace(/\/$/, '');
+  const fallbackOrigin = authService.resolveFallbackOriginFromState(req.query.state);
   if (req.query.error || !req.query.code) {
     const reason = encodeURIComponent(String(req.query.error || 'access_denied'));
     return res.redirect(`${fallbackOrigin}/sign-in?oauth_error=${reason}`);

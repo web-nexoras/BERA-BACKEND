@@ -307,6 +307,18 @@ function sanitizeFrontendOrigin(rawOrigin) {
   return env.FRONTEND_URL.replace(/\/$/, '');
 }
 
+function resolveFallbackOriginFromState(rawState) {
+  try {
+    const decoded = jwt.verify(String(rawState || ''), env.JWT_ACCESS_SECRET);
+    if (decoded?.purpose === 'google_oauth_state' && decoded.frontendOrigin) {
+      return sanitizeFrontendOrigin(decoded.frontendOrigin);
+    }
+  } catch {
+    // Ignore expired/invalid state and fall back to default frontend URL.
+  }
+  return env.FRONTEND_URL.replace(/\/$/, '');
+}
+
 function getGoogleAuthUrl(nextPath = '/account', frontendOrigin) {
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
     return { configured: false, url: null, frontendOrigin: sanitizeFrontendOrigin(frontendOrigin) };
@@ -462,6 +474,7 @@ module.exports = {
   logout,
   changePassword,
   getOAuthStatus,
+  resolveFallbackOriginFromState,
   getGoogleAuthUrl,
   handleGoogleCallback,
   exchangeOAuthCode,
