@@ -2,6 +2,7 @@
 
 const { z } = require('zod');
 const { objectId, bdPhoneField, requiredEnum, pageQuery, limitQuery } = require('../../utils/validation');
+const { assertNoRawCardFields } = require('../../services/payments/paymentProvider.interface');
 
 const ORDER_STATUSES = [
   'pending',
@@ -56,10 +57,23 @@ const checkoutSchema = z
       'Payment method is required',
       'Payment method must be "cod" or "sslcommerz"',
     ),
+    paymentChannel: z.enum(['cod', 'mobile_banking', 'card']).optional(),
+    providerCode: z.string().trim().max(40).optional(),
+    paymentMethodLabel: z.string().trim().max(60).optional(),
+    idempotencyKey: z.string().trim().min(8).max(120).optional(),
     couponCode: z.string().trim().toUpperCase().optional().nullable(),
     notes: z.string().trim().max(500, 'Notes cannot exceed 500 characters').optional(),
   })
+  .passthrough()
   .superRefine((data, ctx) => {
+    const forbiddenField = assertNoRawCardFields(data);
+    if (forbiddenField) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [forbiddenField],
+        message: 'Raw card details must never be sent to our server.',
+      });
+    }
     if (data.paymentMethod === 'sslcommerz' && !data.shippingAddress.email) {
       ctx.addIssue({
         code: 'custom',

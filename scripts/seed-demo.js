@@ -235,6 +235,8 @@ async function seedDemoData() {
       paymentMethod: 'cod',
       paymentStatus: 'pending',
       orderStatus: 'confirmed',
+      isSeen: true,
+      seenAt: new Date(),
       pricing: {
         subtotal: firstItem.variant.price,
         discountAmount: 0,

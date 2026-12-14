@@ -42,6 +42,19 @@ const updateSettingsSchema = requireAtLeastOneField(
       deliveryChargeOutsideDhaka: z.coerce.number().nonnegative().optional(),
       sslcommerzEnabled: z.boolean().optional(),
       codEnabled: z.boolean().optional(),
+      mobileBankingProviders: z
+        .array(
+          z.object({
+            id: z.string().trim().min(1).max(30),
+            name: z.string().trim().min(1).max(50),
+            gatewayCode: z.string().trim().min(1).max(40),
+            tagline: z.string().trim().max(80).optional(),
+            enabled: z.boolean(),
+          }),
+        )
+        .max(12)
+        .optional(),
+      newOrderSoundEnabled: z.boolean().optional(),
       maintenanceMode: z.boolean().optional(),
     })
     .strict(),

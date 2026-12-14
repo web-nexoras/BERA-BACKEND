@@ -2,6 +2,24 @@
 
 const mongoose = require("mongoose");
 
+const DEFAULT_MOBILE_BANKING_PROVIDERS = [
+  { id: "bkash", name: "bKash", gatewayCode: "bkash", tagline: "Instant wallet payment", enabled: true },
+  { id: "nagad", name: "Nagad", gatewayCode: "nagad", tagline: "Quick digital wallet", enabled: true },
+  { id: "rocket", name: "Rocket", gatewayCode: "rocket", tagline: "DBBL mobile banking", enabled: true },
+  { id: "upay", name: "Upay", gatewayCode: "upay", tagline: "UCB mobile wallet", enabled: true },
+];
+
+const mobileProviderSchema = new mongoose.Schema(
+  {
+    id: { type: String, required: true, trim: true, lowercase: true },
+    name: { type: String, required: true, trim: true },
+    gatewayCode: { type: String, required: true, trim: true, lowercase: true },
+    tagline: { type: String, default: "", trim: true },
+    enabled: { type: Boolean, default: true },
+  },
+  { _id: false },
+);
+
 const settingsSchema = new mongoose.Schema(
   {
     storeName: { type: String, default: "BERA FASHION", trim: true },
@@ -19,6 +37,11 @@ const settingsSchema = new mongoose.Schema(
     deliveryChargeOutsideDhaka: { type: Number, default: 120, min: 0 },
     sslcommerzEnabled: { type: Boolean, default: true },
     codEnabled: { type: Boolean, default: true },
+    mobileBankingProviders: {
+      type: [mobileProviderSchema],
+      default: () => DEFAULT_MOBILE_BANKING_PROVIDERS.map((p) => ({ ...p })),
+    },
+    newOrderSoundEnabled: { type: Boolean, default: true },
     maintenanceMode: { type: Boolean, default: false }, // hides storefront from non-admins
   },
   {

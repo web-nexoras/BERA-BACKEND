@@ -3,6 +3,14 @@
 const mongoose = require("mongoose");
 const { Schema } = mongoose;
 
+const maskedCardSchema = new Schema(
+  {
+    last4: { type: String, trim: true, maxlength: 4 },
+    brand: { type: String, trim: true, maxlength: 60 },
+  },
+  { _id: false },
+);
+
 const paymentSchema = new Schema(
   {
     order: {
@@ -13,6 +21,7 @@ const paymentSchema = new Schema(
     user: { type: Schema.Types.ObjectId, ref: "User" },
     transactionId: { type: String, trim: true }, // SSLCommerz tran_id or COD reference
     valId: { type: String, trim: true },
+    gateway: { type: String, default: "sslcommerz", trim: true },
     method: {
       type: String,
       enum: {
@@ -21,6 +30,14 @@ const paymentSchema = new Schema(
       },
       required: [true, "Payment method is required"],
     },
+    paymentChannel: {
+      type: String,
+      enum: ["cod", "mobile_banking", "card"],
+      default: null,
+    },
+    paymentMethodLabel: { type: String, trim: true, default: "" },
+    idempotencyKey: { type: String, trim: true },
+    maskedCard: { type: maskedCardSchema, default: undefined },
     amount: {
       type: Number,
       required: [true, "Payment amount is required"],
@@ -35,7 +52,7 @@ const paymentSchema = new Schema(
       },
       default: "pending",
     },
-    gatewayResponse: { type: Schema.Types.Mixed, default: null }, // raw SSLCommerz IPN/callback payload
+    gatewayResponse: { type: Schema.Types.Mixed, default: null }, // sanitized gateway callback metadata (never raw PAN/CVC/expiry)
     refundAmount: { type: Number, default: 0, min: 0 },
     refundStatus: {
       type: String,
@@ -52,6 +69,7 @@ paymentSchema.index({ order: 1 });
 paymentSchema.index({ user: 1 });
 paymentSchema.index({ transactionId: 1 });
 paymentSchema.index({ valId: 1 }, { unique: true, sparse: true });
+paymentSchema.index({ order: 1, idempotencyKey: 1 }, { unique: true, sparse: true });
 paymentSchema.index({ status: 1 });
 
 const Payment = mongoose.model("Payment", paymentSchema);

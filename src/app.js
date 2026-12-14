@@ -109,6 +109,7 @@ if (env.SWAGGER_ENABLED) {
 }
 
 app.use('/api/v1', apiRoutes);
+app.use('/api/admin', require('./modules/admin/admin.routes'));
 
 app.use((req, res) => {
   res.status(StatusCodes.NOT_FOUND).json({

@@ -11,6 +11,10 @@ const checkout = asyncHandler(async (req, res) => {
   const paymentOptions = {
     returnOrigin: req.get('x-frontend-origin') || req.get('origin') || req.get('referer') || '',
     callbackBaseUrl: host ? `${req.protocol}://${host}` : undefined,
+    paymentChannel: req.body?.paymentChannel,
+    providerCode: req.body?.providerCode,
+    paymentMethodLabel: req.body?.paymentMethodLabel,
+    idempotencyKey: req.get('idempotency-key') || req.body?.idempotencyKey,
   };
   const result = await orderService.checkout(userId, req.sessionId, req.body, paymentOptions);
   return successResponse(res, 'Order placed successfully', result, StatusCodes.CREATED);
@@ -62,6 +66,21 @@ const trackOrder = asyncHandler(async (req, res) => {
   return successResponse(res, 'Order tracked successfully', data);
 });
 
+const getUnseenOrdersCount = asyncHandler(async (req, res) => {
+  const data = await orderService.getUnseenOrdersCount();
+  return successResponse(res, 'Unseen orders count retrieved', data);
+});
+
+const markOrderSeen = asyncHandler(async (req, res) => {
+  const data = await orderService.markOrderAsSeen(req.params.orderId, req.user.id);
+  return successResponse(res, 'Order marked as seen', data);
+});
+
+const markAllOrdersSeen = asyncHandler(async (req, res) => {
+  const data = await orderService.markAllOrdersAsSeen(req.user.id);
+  return successResponse(res, 'All orders marked as seen', data);
+});
+
 module.exports = {
   checkout,
   getMyOrders,
@@ -72,4 +91,7 @@ module.exports = {
   updateOrderStatus,
   generateInvoice,
   trackOrder,
+  getUnseenOrdersCount,
+  markOrderSeen,
+  markAllOrdersSeen,
 };

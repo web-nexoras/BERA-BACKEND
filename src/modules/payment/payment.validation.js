@@ -2,10 +2,30 @@
 
 const { z } = require('zod');
 const { objectId, pageQuery, limitQuery } = require('../../utils/validation');
+const { assertNoRawCardFields } = require('../../services/payments/paymentProvider.interface');
 
-const initPaymentSchema = z.object({
-  orderId: objectId('orderId'),
-});
+const rejectRawCardData = (data, ctx) => {
+  const forbiddenField = assertNoRawCardFields(data);
+  if (forbiddenField) {
+    ctx.addIssue({
+      code: 'custom',
+      path: [forbiddenField],
+      message: 'Raw card details must never be sent to our server; complete card entry only on the hosted gateway.',
+    });
+  }
+};
+
+const initPaymentSchema = z
+  .object({
+    orderId: objectId('orderId'),
+    gateway: z.enum(['sslcommerz']).optional(),
+    paymentChannel: z.enum(['mobile_banking', 'card']).optional(),
+    providerCode: z.string().trim().max(40).optional(),
+    paymentMethodLabel: z.string().trim().max(60).optional(),
+    idempotencyKey: z.string().trim().min(8).max(120).optional(),
+  })
+  .passthrough()
+  .superRefine(rejectRawCardData);
 
 const sslcommerzSuccessSchema = z
   .object({

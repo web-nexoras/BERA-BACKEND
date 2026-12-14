@@ -548,3 +548,200 @@ test('SSLCommerz retry initiation and POST/GET callbacks preserve frontend origi
     axios.post = prevPost;
   }
 });
+
+test('payment security rejects raw card data, verifies IPN webhook (valid/forged/wrong-amount/replay), and stores only masked data', async () => {
+  const user = await makeUser();
+  const { product, variant } = await makeCatalog({ price: 500, stock: 10 });
+  await putCart({ user, product, variant, quantity: 2 });
+
+  // Security rule: reject raw card fields submitted to checkout or payment init.
+  const rejectedCheckout = await request(app)
+    .post('/api/v1/orders/checkout')
+    .set('Authorization', bearer(user))
+    .send({
+      ...checkoutBody('sslcommerz'),
+      cardNumber: '4111111111111111',
+      cvc: '123',
+      expiry: '12/29',
+    });
+  assert.equal(rejectedCheckout.status, 400);
+  assert.match(rejectedCheckout.body.message, /Validation failed|Raw card details/i);
+
+  // Valid checkout with card channel label + idempotency key (zero raw card fields).
+  const checkoutRes = await request(app)
+    .post('/api/v1/orders/checkout')
+    .set('Authorization', bearer(user))
+    .set('Idempotency-Key', 'idem-checkout-card-1')
+    .send({
+      ...checkoutBody('sslcommerz'),
+      paymentChannel: 'card',
+      providerCode: 'visa',
+      paymentMethodLabel: 'Visa Card',
+    });
+  assert.equal(checkoutRes.status, 201, JSON.stringify(checkoutRes.body));
+  const orderId = checkoutRes.body.data.order._id;
+  const payment = await Payment.findOne({ order: orderId });
+  assert.equal(payment.paymentChannel, 'card');
+  assert.equal(payment.paymentMethodLabel, 'Visa Card');
+
+  // Forged IPN signature must NOT mark order paid.
+  const forgedIpn = await request(app)
+    .post('/api/v1/payments/sslcommerz/ipn')
+    .type('form')
+    .send({
+      tran_id: payment.transactionId,
+      val_id: 'VAL-FORGED-1',
+      status: 'VALID',
+      verify_sign: 'forged-md5-signature',
+      verify_key: 'tran_id,val_id,status',
+    });
+  assert.equal(forgedIpn.status, 200);
+  assert.equal(forgedIpn.body.data.verified, false);
+  assert.equal(forgedIpn.body.data.reason, 'invalid_ipn_hash');
+  assert.equal((await Order.findById(orderId)).paymentStatus, 'pending');
+
+  // Re-initiate idempotency check (same key reuses existing session URL).
+  const firstInit = await request(app)
+    .post('/api/v1/payments/initiate')
+    .set('Authorization', bearer(user))
+    .set('Idempotency-Key', 'idem-retry-123456')
+    .send({ orderId, paymentChannel: 'card', providerCode: 'visa', paymentMethodLabel: 'Visa Card' });
+  assert.equal(firstInit.status, 200);
+  const dupInit = await request(app)
+    .post('/api/v1/payments/initiate')
+    .set('Authorization', bearer(user))
+    .set('Idempotency-Key', 'idem-retry-123456')
+    .send({ orderId, paymentChannel: 'card', providerCode: 'visa', paymentMethodLabel: 'Visa Card' });
+  assert.equal(dupInit.status, 200);
+  assert.equal(dupInit.body.data.tranId, firstInit.body.data.tranId);
+  assert.equal(dupInit.body.data.reused, true);
+
+  const currentPayment = await Payment.findOne({ order: orderId });
+
+  // Wrong amount from gateway validation must be rejected and NOT mark paid.
+  validationPayload = {
+    status: 'VALID',
+    tran_id: currentPayment.transactionId,
+    amount: '10.00',
+    currency_type: 'BDT',
+  };
+  const wrongAmountIpn = await request(app)
+    .post('/api/v1/payments/sslcommerz/ipn')
+    .type('form')
+    .send(signedIpn({ tranId: currentPayment.transactionId, valId: 'VAL-WRONG-AMT', amount: 10 }));
+  assert.equal(wrongAmountIpn.status, 200);
+  assert.equal(wrongAmountIpn.body.data.verified, false);
+  assert.equal(wrongAmountIpn.body.data.reason, 'amount_mismatch');
+  assert.equal((await Order.findById(orderId)).paymentStatus, 'failed');
+
+  // Re-initiate & send valid signed IPN + valid gateway amount -> marked Paid with only masked card metadata.
+  const freshInit = await request(app)
+    .post('/api/v1/payments/initiate')
+    .set('Authorization', bearer(user))
+    .send({ orderId, paymentChannel: 'card', providerCode: 'visa', paymentMethodLabel: 'Visa Card' });
+  assert.equal(freshInit.status, 200);
+  const freshTranId = freshInit.body.data.tranId;
+  const freshPayment = await Payment.findOne({ order: orderId });
+
+  validationPayload = {
+    status: 'VALID',
+    tran_id: freshTranId,
+    amount: Number(freshPayment.amount).toFixed(2),
+    currency_type: 'BDT',
+    card_no: '411111******4242',
+    card_brand: 'VISA',
+  };
+  const validIpn = await request(app)
+    .post('/api/v1/payments/sslcommerz/ipn')
+    .type('form')
+    .send(signedIpn({ tranId: freshTranId, valId: 'VAL-VALID-4242', amount: freshPayment.amount }));
+  assert.equal(validIpn.status, 200);
+  assert.equal(validIpn.body.data.verified, true);
+
+  const paidOrder = await Order.findById(orderId).lean();
+  const completedPayment = await Payment.findOne({ order: orderId }).lean();
+  assert.equal(paidOrder.paymentStatus, 'paid');
+  assert.equal(paidOrder.orderStatus, 'confirmed');
+  assert.equal(completedPayment.status, 'completed');
+  assert.deepEqual(completedPayment.maskedCard, { last4: '4242', brand: 'VISA' });
+
+  const serializedDb = JSON.stringify({ paidOrder, completedPayment });
+  assert.equal(serializedDb.includes('4111111111111111'), false);
+  assert.equal(serializedDb.includes('cvc'), false);
+
+  // Idempotent duplicate IPN webhook on already-completed payment returns already_completed cleanly.
+  const replaySameIpn = await request(app)
+    .post('/api/v1/payments/sslcommerz/ipn')
+    .type('form')
+    .send(signedIpn({ tranId: freshTranId, valId: 'VAL-VALID-4242', amount: freshPayment.amount }));
+  assert.equal(replaySameIpn.status, 200);
+  assert.equal(replaySameIpn.body.data.verified, true);
+  assert.equal(replaySameIpn.body.data.reason, 'already_completed');
+});
+
+test('admin unseen-order count, mark-seen, mark-all-seen, shared visibility across admins, and role permissions', async () => {
+  const admin1 = await makeUser('admin');
+  const admin2 = await makeUser('admin');
+  const customer = await makeUser('customer');
+  const { product, variant } = await makeCatalog({ price: 300, stock: 10 });
+
+  // Customer must be blocked with 403; unauthenticated with 401.
+  const unauthRes = await request(app).get('/api/admin/orders/unseen-count');
+  assert.equal(unauthRes.status, 401);
+  const customerRes = await request(app)
+    .get('/api/admin/orders/unseen-count')
+    .set('Authorization', bearer(customer));
+  assert.equal(customerRes.status, 403);
+
+  // Initially 0 unseen orders.
+  const count0 = await request(app).get('/api/admin/orders/unseen-count').set('Authorization', bearer(admin1));
+  assert.equal(count0.status, 200);
+  assert.equal(count0.body.data.unseenCount, 0);
+
+  // Place 2 orders -> unseen count becomes 2.
+  await putCart({ user: customer, product, variant });
+  const order1Res = await checkoutAs(customer, 'cod');
+  assert.equal(order1Res.status, 201);
+  assert.equal(order1Res.body.data.order.isSeen, false);
+
+  const count1 = await request(app).get('/api/admin/orders/unseen-count').set('Authorization', bearer(admin1));
+  assert.equal(count1.body.data.unseenCount, 1);
+
+  await putCart({ user: customer, product, variant });
+  const order2Res = await checkoutAs(customer, 'cod');
+  assert.equal(order2Res.status, 201);
+
+  // Listing orders as admin must NOT mark them seen.
+  const listRes = await request(app).get('/api/v1/orders/admin/all').set('Authorization', bearer(admin1));
+  assert.equal(listRes.status, 200);
+  const countAfterList = await request(app).get('/api/admin/orders/unseen-count').set('Authorization', bearer(admin2));
+  assert.equal(countAfterList.body.data.unseenCount, 2);
+
+  // Customer cannot mark order seen.
+  const customerSeenAttempt = await request(app)
+    .patch(`/api/admin/orders/${order1Res.body.data.order._id}/seen`)
+    .set('Authorization', bearer(customer));
+  assert.equal(customerSeenAttempt.status, 403);
+
+  // Admin 1 opens order 1 -> seen by any admin updates shared state (Admin 2 also sees count = 1).
+  const seenOneRes = await request(app)
+    .patch(`/api/admin/orders/${order1Res.body.data.order._id}/seen`)
+    .set('Authorization', bearer(admin1));
+  assert.equal(seenOneRes.status, 200);
+  assert.equal(seenOneRes.body.data.order.isSeen, true);
+  assert.equal(String(seenOneRes.body.data.order.seenBy), String(admin1._id));
+  assert.equal(seenOneRes.body.data.unseenCount, 1);
+
+  const countForAdmin2 = await request(app).get('/api/admin/orders/unseen-count').set('Authorization', bearer(admin2));
+  assert.equal(countForAdmin2.body.data.unseenCount, 1);
+
+  // Mark all as seen -> unseen count returns to 0.
+  const markAllRes = await request(app)
+    .patch('/api/admin/orders/mark-all-seen')
+    .set('Authorization', bearer(admin2));
+  assert.equal(markAllRes.status, 200);
+  assert.equal(markAllRes.body.data.unseenCount, 0);
+
+  const countAfterAll = await request(app).get('/api/admin/orders/unseen-count').set('Authorization', bearer(admin1));
+  assert.equal(countAfterAll.body.data.unseenCount, 0);
+});

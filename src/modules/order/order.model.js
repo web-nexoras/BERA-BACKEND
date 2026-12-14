@@ -132,6 +132,9 @@ const orderSchema = new Schema(
     cancelReason: { type: String, trim: true },
     isReturnable: { type: Boolean, default: true },
     returnDeadline: { type: Date }, // deliveredAt + 7 days
+    isSeen: { type: Boolean, default: false },
+    seenAt: { type: Date, default: null },
+    seenBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true, versionKey: false },
 );
@@ -140,6 +143,7 @@ orderSchema.index({ user: 1, createdAt: -1 });
 orderSchema.index({ orderStatus: 1 });
 orderSchema.index({ paymentStatus: 1 });
 orderSchema.index({ createdAt: -1 });
+orderSchema.index({ isSeen: 1, createdAt: -1 });
 
 orderSchema.pre("save", function preSave() {
   if (!this.orderNumber) this.orderNumber = generateOrderNumber();

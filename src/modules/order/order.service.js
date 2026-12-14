@@ -121,7 +121,15 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
         }
 
         [payment] = await Payment.create([{
-          order: order._id, user: userId || null, method: paymentMethod, amount: total, status: 'pending',
+          order: order._id,
+          user: userId || null,
+          gateway: paymentMethod === 'cod' ? 'cod' : 'sslcommerz',
+          method: paymentMethod,
+          paymentChannel: data.paymentChannel || (paymentMethod === 'cod' ? 'cod' : null),
+          paymentMethodLabel: data.paymentMethodLabel || (paymentMethod === 'cod' ? 'Cash on Delivery' : ''),
+          ...(paymentOptions.idempotencyKey ? { idempotencyKey: paymentOptions.idempotencyKey } : {}),
+          amount: total,
+          status: 'pending',
         }], { session });
 
         if (couponId) {
@@ -216,7 +224,10 @@ async function getOrders(userId, query = {}) {
 async function getOrderById(userId, orderId) {
   const order = await Order.findOne({ _id: orderId, user: userId }).lean();
   if (!order) throw new AppError('Order not found', StatusCodes.NOT_FOUND);
-  return order;
+  const payment = await Payment.findOne({ order: order._id })
+    .select('gateway method paymentChannel paymentMethodLabel maskedCard transactionId status paidAt')
+    .lean();
+  return { ...order, paymentDetails: payment || null };
 }
 
 async function _cancelOrder(orderId, reason, updatedBy, userId = null) {
@@ -414,6 +425,39 @@ async function trackOrder(orderNumber, phone, email) {
   };
 }
 
+async function getUnseenOrdersCount() {
+  const unseenCount = await Order.countDocuments({ isSeen: false });
+  return { unseenCount };
+}
+
+async function markOrderAsSeen(orderId, adminId) {
+  const existing = await Order.findById(orderId).lean();
+  if (!existing) throw new AppError('Order not found', StatusCodes.NOT_FOUND);
+
+  let updatedOrder = existing;
+  if (!existing.isSeen) {
+    updatedOrder = await Order.findOneAndUpdate(
+      { _id: orderId, isSeen: false },
+      { $set: { isSeen: true, seenAt: new Date(), seenBy: adminId } },
+      { returnDocument: 'after' },
+    ).lean();
+    if (!updatedOrder) {
+      updatedOrder = await Order.findById(orderId).lean();
+    }
+  }
+  const unseenCount = await Order.countDocuments({ isSeen: false });
+  return { order: updatedOrder, unseenCount };
+}
+
+async function markAllOrdersAsSeen(adminId) {
+  const now = new Date();
+  const result = await Order.updateMany(
+    { isSeen: false },
+    { $set: { isSeen: true, seenAt: now, seenBy: adminId } },
+  );
+  return { modifiedCount: result.modifiedCount ?? 0, unseenCount: 0 };
+}
+
 module.exports = {
   checkout,
   getOrders,
@@ -424,4 +468,7 @@ module.exports = {
   updateOrderStatus,
   generateInvoice,
   trackOrder,
+  getUnseenOrdersCount,
+  markOrderAsSeen,
+  markAllOrdersAsSeen,
 };

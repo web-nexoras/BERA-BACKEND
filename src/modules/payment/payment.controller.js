@@ -6,11 +6,24 @@ const env = require('../../config/env');
 const { successResponse, paginatedResponse } = require('../../utils/apiResponse');
 const { StatusCodes } = require('http-status-codes');
 
+const getPaymentConfig = asyncHandler(async (req, res) => {
+  const config = await paymentService.getPublicPaymentConfig();
+  return successResponse(res, 'Payment configuration retrieved', config);
+});
+
 const getPaymentOriginOptions = (req) => {
   const originHeader = req.get('x-frontend-origin') || req.get('origin') || req.get('referer') || '';
   const host = req.get('host');
   const callbackBaseUrl = host ? `${req.protocol}://${host}` : env.APP_URL;
-  return { returnOrigin: originHeader, callbackBaseUrl };
+  return {
+    returnOrigin: originHeader,
+    callbackBaseUrl,
+    gateway: req.body?.gateway,
+    paymentChannel: req.body?.paymentChannel,
+    providerCode: req.body?.providerCode,
+    paymentMethodLabel: req.body?.paymentMethodLabel,
+    idempotencyKey: req.get('idempotency-key') || req.body?.idempotencyKey,
+  };
 };
 
 const initiatePayment = asyncHandler(async (req, res) => {
@@ -27,14 +40,16 @@ const getCallbackPayload = (req) => ({ ...(req.query || {}), ...(req.body || {})
 const sslcommerzSuccess = asyncHandler(async (req, res) => {
   const result = await paymentService.verifySSLCommerzPayment(getCallbackPayload(req));
   const orderId = result.order?._id;
+  const orderNumber = result.order?.orderNumber;
   if (result.ok) {
     return res.redirect(
-      paymentService.resolveFrontendRedirectUrl(result.payment, '/order/success', { orderId }),
+      paymentService.resolveFrontendRedirectUrl(result.payment, '/order/success', { orderId, orderNumber }),
     );
   }
   return res.redirect(
     paymentService.resolveFrontendRedirectUrl(result.payment, '/order/failed', {
       orderId,
+      orderNumber,
       reason: result.reason,
     }),
   );
@@ -43,11 +58,12 @@ const sslcommerzSuccess = asyncHandler(async (req, res) => {
 const sslcommerzFail = asyncHandler(async (req, res) => {
   const result = await paymentService.handleSSLCommerzFail(getCallbackPayload(req));
   const orderId = result.order?._id;
+  const orderNumber = result.order?.orderNumber;
   return res.redirect(
     paymentService.resolveFrontendRedirectUrl(
       result.payment,
       result.ok ? '/order/success' : '/order/failed',
-      { orderId },
+      { orderId, orderNumber },
     ),
   );
 });
@@ -55,18 +71,19 @@ const sslcommerzFail = asyncHandler(async (req, res) => {
 const sslcommerzCancel = asyncHandler(async (req, res) => {
   const result = await paymentService.handleSSLCommerzCancel(getCallbackPayload(req));
   const orderId = result.order?._id;
+  const orderNumber = result.order?.orderNumber;
   return res.redirect(
     paymentService.resolveFrontendRedirectUrl(
       result.payment,
       result.ok ? '/order/success' : '/order/cancelled',
-      { orderId },
+      { orderId, orderNumber },
     ),
   );
 });
 
 const sslcommerzIPN = asyncHandler(async (req, res) => {
-  await paymentService.verifySSLCommerzPayment(getCallbackPayload(req), { requireSignature: true });
-  return successResponse(res, 'IPN received');
+  const result = await paymentService.verifySSLCommerzPayment(getCallbackPayload(req), { requireSignature: true });
+  return successResponse(res, 'IPN processed', { verified: Boolean(result.ok), reason: result.reason });
 });
 
 const getMyTransactions = asyncHandler(async (req, res) => {
@@ -84,4 +101,4 @@ const processRefund = asyncHandler(async (req, res) => {
   return successResponse(res, 'Refund processed', payment);
 });
 
-module.exports = { initiatePayment, sslcommerzSuccess, sslcommerzFail, sslcommerzCancel, sslcommerzIPN, getMyTransactions, getAllTransactions, processRefund };
+module.exports = { getPaymentConfig, initiatePayment, sslcommerzSuccess, sslcommerzFail, sslcommerzCancel, sslcommerzIPN, getMyTransactions, getAllTransactions, processRefund };

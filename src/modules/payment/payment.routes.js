@@ -8,6 +8,7 @@ const { isAdmin } = require('../../middlewares/adminMiddleware');
 const { validateBody, validateQuery } = require('../../middlewares/validateMiddleware');
 const { initPaymentSchema, paymentQuerySchema, refundSchema } = require('./payment.validation');
 
+router.get('/config', paymentController.getPaymentConfig);
 router.post('/initiate', authenticate, validateBody(initPaymentSchema), paymentController.initiatePayment);
 router.get('/my-transactions', authenticate, validateQuery(paymentQuerySchema), paymentController.getMyTransactions);
 
