@@ -72,7 +72,7 @@ const productSchema = new mongoose.Schema(
       min: [0, "Rating cannot be below 0"],
       max: [5, "Rating cannot exceed 5"],
     },
-    totalReviews: { type: Number, default: 0, min: 0 },
+    totalReviews: { type: Number, default: 18, min: 0 },
     totalSold: { type: Number, default: 0, min: 0 },
     viewCount: { type: Number, default: 0, min: 0 },
     cartCount: { type: Number, default: 0, min: 0 },

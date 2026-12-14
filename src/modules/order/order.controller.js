@@ -75,7 +75,7 @@ const getAllOrders = asyncHandler(async (req, res) => {
 });
 
 const getOrderById = asyncHandler(async (req, res) => {
-  const order = await orderService.getAdminOrderById(req.params.orderId);
+  const order = await orderService.getAdminOrderById(req.params.orderId, req.user?.id);
   return successResponse(res, 'Order retrieved', order);
 });
 

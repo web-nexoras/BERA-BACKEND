@@ -321,6 +321,8 @@ async function verifyManualPaymentByAdmin({ adminId, orderId, action, receivedAm
             orderStatus: "awaiting_payment",
             verifiedBy: adminId,
             verifiedAt: now,
+            isSeen: true,
+            ...(!order.isSeen ? { seenAt: now, seenBy: adminId } : {}),
             ...(attempt.adminNote ? { adminNotes: attempt.adminNote } : {}),
           },
           $push: {
@@ -446,6 +448,8 @@ async function verifyManualPaymentByAdmin({ adminId, orderId, action, receivedAm
           verifiedBy: adminId,
           verifiedAt: now,
           manualSubmissionLocked: false,
+          isSeen: true,
+          ...(!order.isSeen ? { seenAt: now, seenBy: adminId } : {}),
           ...(attempt.adminNote ? { adminNotes: attempt.adminNote } : {}),
         },
         $push: {

@@ -414,7 +414,14 @@ async function _cancelOrder(orderId, reason, updatedBy, userId = null) {
     const cancelledOrder = await Order.findOneAndUpdate(
       { ...orderFilter, orderStatus: currentOrder.orderStatus },
       {
-        $set: { orderStatus: 'cancelled', cancelReason: reason, paymentStatus },
+        $set: {
+          orderStatus: 'cancelled',
+          cancelReason: reason,
+          paymentStatus,
+          ...(!userId && updatedBy && !currentOrder.isSeen
+            ? { isSeen: true, seenAt: new Date(), seenBy: updatedBy }
+            : {}),
+        },
         $push: { statusHistory: { status: 'cancelled', note: reason, updatedBy, updatedAt: new Date() } },
       },
       { session, returnDocument: 'after', runValidators: true },
@@ -523,11 +530,12 @@ async function softHideCustomerOrder(userId, orderId) {
 }
 
 async function archiveOrder(orderId, adminId, archive = true) {
+  const now = new Date();
   const updated = await Order.findOneAndUpdate(
     { _id: orderId, softDeleted: { $ne: true } },
     {
       $set: archive
-        ? { isArchived: true, archivedAt: new Date(), archivedBy: adminId }
+        ? { isArchived: true, archivedAt: now, archivedBy: adminId, isSeen: true, seenAt: now }
         : { isArchived: false, archivedAt: null, archivedBy: null },
     },
     { returnDocument: 'after' },
@@ -637,7 +645,11 @@ async function updateOrderStatus(orderId, status, note, adminId) {
     }
 
     const now = new Date();
-    const set = { orderStatus: status };
+    const set = {
+      orderStatus: status,
+      isSeen: true,
+      ...(!currentOrder.isSeen ? { seenAt: now, seenBy: adminId || null } : {}),
+    };
     if (status === 'delivered') {
       if (currentOrder.paymentMethod === 'cod') {
         set.paymentStatus = 'cod_collected';
@@ -674,12 +686,20 @@ async function updateOrderStatus(orderId, status, note, adminId) {
   }
 }
 
-async function getAdminOrderById(orderId) {
+async function getAdminOrderById(orderId, adminId = null) {
   let order = await Order.findOne({ _id: orderId, softDeleted: { $ne: true } })
     .populate('user', 'name email phone')
     .lean();
   if (!order) throw new AppError('Order not found', StatusCodes.NOT_FOUND);
   order = await expireSingleOrderIfDue(order);
+  if (order.isSeen === false) {
+    const seenAt = new Date();
+    await Order.updateOne(
+      { _id: order._id, isSeen: false },
+      { $set: { isSeen: true, seenAt, ...(adminId ? { seenBy: adminId } : {}) } },
+    );
+    order = { ...order, isSeen: true, seenAt, ...(adminId ? { seenBy: adminId } : {}) };
+  }
   const [paymentAttempts, customerRisk] = await Promise.all([
     PaymentAttempt.find({ order: order._id })
       .sort({ createdAt: -1 })
@@ -746,8 +766,14 @@ async function trackOrder(orderNumber, phone, email) {
   };
 }
 
+const UNSEEN_ORDERS_FILTER = {
+  isSeen: false,
+  isArchived: { $ne: true },
+  softDeleted: { $ne: true },
+};
+
 async function getUnseenOrdersCount() {
-  const unseenCount = await Order.countDocuments({ isSeen: false, softDeleted: { $ne: true } });
+  const unseenCount = await Order.countDocuments(UNSEEN_ORDERS_FILTER);
   return { unseenCount };
 }
 
@@ -758,7 +784,7 @@ async function markOrderAsSeen(orderId, adminId) {
   let updatedOrder = existing;
   if (!existing.isSeen) {
     updatedOrder = await Order.findOneAndUpdate(
-      { _id: orderId, isSeen: false },
+      { _id: orderId, isSeen: { $ne: true } },
       { $set: { isSeen: true, seenAt: new Date(), seenBy: adminId } },
       { returnDocument: 'after' },
     ).lean();
@@ -766,7 +792,7 @@ async function markOrderAsSeen(orderId, adminId) {
       updatedOrder = await Order.findById(orderId).lean();
     }
   }
-  const unseenCount = await Order.countDocuments({ isSeen: false, softDeleted: { $ne: true } });
+  const unseenCount = await Order.countDocuments(UNSEEN_ORDERS_FILTER);
   return { order: updatedOrder, unseenCount };
 }
 

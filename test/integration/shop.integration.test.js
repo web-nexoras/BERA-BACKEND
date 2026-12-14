@@ -802,6 +802,23 @@ test('admin unseen-order count, mark-seen, mark-all-seen, shared visibility acro
   const countForAdmin2 = await request(app).get('/api/admin/orders/unseen-count').set('Authorization', bearer(admin2));
   assert.equal(countForAdmin2.body.data.unseenCount, 1);
 
+  // Updating an unseen order's status also automatically marks it seen and hides the badge.
+  await putCart({ user: customer, product, variant });
+  const order3Res = await checkoutAs(customer, 'cod');
+  assert.equal(order3Res.status, 201);
+  const countBeforeStatus = await request(app).get('/api/admin/orders/unseen-count').set('Authorization', bearer(admin1));
+  assert.equal(countBeforeStatus.body.data.unseenCount, 2);
+
+  const statusUpdateRes = await request(app)
+    .put(`/api/v1/orders/admin/${order3Res.body.data.order._id}/status`)
+    .set('Authorization', bearer(admin1))
+    .send({ status: 'confirmed' });
+  assert.equal(statusUpdateRes.status, 200);
+  assert.equal(statusUpdateRes.body.data.isSeen, true);
+
+  const countAfterStatus = await request(app).get('/api/admin/orders/unseen-count').set('Authorization', bearer(admin2));
+  assert.equal(countAfterStatus.body.data.unseenCount, 1);
+
   // Mark all as seen -> unseen count returns to 0.
   const markAllRes = await request(app)
     .patch('/api/admin/orders/mark-all-seen')
