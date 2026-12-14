@@ -98,6 +98,8 @@ async function expireSingleOrderIfDue(orderOrId) {
   }
 
   if (expiredOrder) {
+    const { delByPattern } = require("../../config/redis");
+    await Promise.all([delByPattern("products:*"), delByPattern("product:*")]).catch(() => {});
     await recordAuditLog({
       actorRole: "system",
       action: "order.expired",

@@ -23,7 +23,11 @@ async function attachProductVariants(wishlist) {
       variantMap.get(pid).push(variant);
     }
     for (const item of items) {
-      item.product.variants = variantMap.get(String(item.product._id)) || [];
+      const list = variantMap.get(String(item.product._id)) || [];
+      const totalStock = list.reduce((sum, v) => sum + Math.max(0, Number(v.stock || 0)), 0);
+      item.product.variants = list;
+      item.product.totalStock = totalStock;
+      item.product.inStock = totalStock > 0;
     }
   }
 

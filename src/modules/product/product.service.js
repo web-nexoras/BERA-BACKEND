@@ -68,7 +68,7 @@ async function attachVariantsSummary(products) {
   if (!products.length) return [];
   const productIds = products.map((p) => p._id);
   const variantsSummary = await ProductVariant.find({ product: { $in: productIds }, isActive: true })
-    .select('product size color price regularPrice stock')
+    .select('product size color price regularPrice stock sku isActive')
     .lean();
 
   const variantMap = {};
@@ -80,11 +80,13 @@ async function attachVariantsSummary(products) {
 
   return products.map((p) => {
     const list = variantMap[p._id.toString()] || [];
+    const totalStock = list.reduce((sum, v) => sum + Math.max(0, Number(v.stock || 0)), 0);
     return {
       ...p,
       variants: list,
+      totalStock,
       minPrice: list.length ? Math.min(...list.map((v) => v.price)) : p.basePrice,
-      inStock: list.some((v) => v.stock > 0),
+      inStock: totalStock > 0,
     };
   });
 }
@@ -195,7 +197,10 @@ async function getProductById(idOrSlug, { includeAllStatuses = false } = {}) {
   const variants = await ProductVariant.find(variantFilter)
     .select('size color colorCode price regularPrice stock sku images isActive product')
     .lean();
-  const result = { ...product, variants };
+  const totalStock = variants
+    .filter((v) => v.isActive !== false)
+    .reduce((sum, v) => sum + Math.max(0, Number(v.stock || 0)), 0);
+  const result = { ...product, variants, totalStock, inStock: totalStock > 0 };
 
   if (!includeAllStatuses) {
     await set(cacheKey, result, CACHE_TTL);

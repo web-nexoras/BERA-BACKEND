@@ -275,6 +275,8 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
 
   const clearQuery = userId ? { user: userId } : { sessionId };
   await Cart.findOneAndUpdate(clearQuery, { items: [], appliedCoupon: null });
+  const { delByPattern } = require('../../config/redis');
+  await Promise.all([delByPattern('products:*'), delByPattern('product:*')]).catch(() => {});
 
   const sendConfirmationEmailSafely = async () => {
     try {

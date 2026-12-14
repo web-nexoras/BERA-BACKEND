@@ -68,7 +68,7 @@ const productSchema = new mongoose.Schema(
     },
     averageRating: {
       type: Number,
-      default: 0,
+      default: 5,
       min: [0, "Rating cannot be below 0"],
       max: [5, "Rating cannot exceed 5"],
     },

@@ -7,6 +7,7 @@ const InventoryLog = require('./inventory.model');
 const Product = require('../product/product.model');
 const AppError = require('../../utils/AppError');
 const logger = require('../../utils/logger');
+const { delByPattern } = require('../../config/redis');
 const { calculatePagination, getSkip } = require('../../utils/helpers');
 
 async function getInventory(query = {}) {
@@ -93,6 +94,7 @@ async function adjustStock(variantId, quantity, type, direction, reference, admi
       notes,
     }], { session });
     await session.commitTransaction();
+    await Promise.all([delByPattern('products:*'), delByPattern('product:*')]).catch(() => {});
 
     logger.info('Stock adjusted', { variantId, type, direction: increase ? 'increase' : 'decrease', quantity, previousStock, newStock: updatedVariant.stock });
     return updatedVariant;
