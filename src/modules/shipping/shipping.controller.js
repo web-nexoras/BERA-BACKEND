@@ -11,7 +11,7 @@ const getShippingZones = asyncHandler(async (req, res) => {
 });
 
 const getShippingCharge = asyncHandler(async (req, res) => {
-  const result = await shippingService.getShippingCharge(req.query.district);
+  const result = await shippingService.getShippingCharge(req.query.district, req.query.area);
   return successResponse(res, 'Shipping charge retrieved', result);
 });
 

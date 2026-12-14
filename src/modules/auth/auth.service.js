@@ -462,6 +462,94 @@ async function exchangeOAuthCode(code) {
   };
 }
 
+async function getTotpStatus(userId) {
+  const user = await User.findById(userId).select('role totpEnabled totpVerifiedAt paymentSettingsLocked').lean();
+  if (!user) throw new AppError('User not found.', StatusCodes.NOT_FOUND);
+  return {
+    totpEnabled: Boolean(user.totpEnabled),
+    totpVerifiedAt: user.totpVerifiedAt || null,
+    recommended: user.role === 'owner' && !user.totpEnabled,
+    paymentSettingsLocked: Boolean(user.paymentSettingsLocked),
+  };
+}
+
+async function setupTotp(userId) {
+  const user = await User.findById(userId).select('email role totpEnabled').lean();
+  if (!user) throw new AppError('User not found.', StatusCodes.NOT_FOUND);
+  if (!['owner', 'admin'].includes(user.role)) {
+    throw new AppError('2-step verification setup here is restricted to Owner/Admin accounts.', StatusCodes.FORBIDDEN);
+  }
+  const { generateTotpSetup } = require('../../utils/totp');
+  return generateTotpSetup({ email: user.email });
+}
+
+async function enableTotp(userId, { secret, code, currentPassword }, reqMeta = {}) {
+  const user = await User.findById(userId).select('+password +totpSecretEncrypted');
+  if (!user) throw new AppError('User not found.', StatusCodes.NOT_FOUND);
+  if (!user.password) {
+    throw new AppError('Set a local password before enabling 2-step verification.', StatusCodes.BAD_REQUEST);
+  }
+  const passwordValid = await user.comparePassword(String(currentPassword || ''));
+  if (!passwordValid) {
+    throw new AppError('Current password is incorrect.', StatusCodes.UNAUTHORIZED);
+  }
+  const { encryptTotpSecret, verifyTotpCode } = require('../../utils/totp');
+  if (!verifyTotpCode(secret, code)) {
+    throw new AppError('Invalid authenticator verification code.', StatusCodes.BAD_REQUEST);
+  }
+  user.totpSecretEncrypted = encryptTotpSecret(secret);
+  user.totpEnabled = true;
+  user.totpVerifiedAt = new Date();
+  await user.save({ validateBeforeSave: false });
+
+  const { recordAuditLog } = require('../audit/auditLog.service');
+  await recordAuditLog({
+    actor: user,
+    actorRole: user.role,
+    actorEmail: user.email,
+    action: 'security.totp_enabled',
+    targetType: 'User',
+    targetId: user._id,
+    ip: reqMeta.ip || '',
+    userAgent: reqMeta.userAgent || '',
+  });
+  return { totpEnabled: true, totpVerifiedAt: user.totpVerifiedAt };
+}
+
+async function disableTotp(userId, { code, currentPassword }, reqMeta = {}) {
+  const user = await User.findById(userId).select('+password +totpSecretEncrypted');
+  if (!user) throw new AppError('User not found.', StatusCodes.NOT_FOUND);
+  if (!user.totpEnabled || !user.totpSecretEncrypted) {
+    throw new AppError('2-step verification is not enabled.', StatusCodes.BAD_REQUEST);
+  }
+  const passwordValid = await user.comparePassword(String(currentPassword || ''));
+  if (!passwordValid) {
+    throw new AppError('Current password is incorrect.', StatusCodes.UNAUTHORIZED);
+  }
+  const { decryptTotpSecret, verifyTotpCode } = require('../../utils/totp');
+  const secret = decryptTotpSecret(user.totpSecretEncrypted);
+  if (!verifyTotpCode(secret, code)) {
+    throw new AppError('Invalid authenticator verification code.', StatusCodes.BAD_REQUEST);
+  }
+  user.totpEnabled = false;
+  user.totpSecretEncrypted = null;
+  user.totpVerifiedAt = null;
+  await user.save({ validateBeforeSave: false });
+
+  const { recordAuditLog } = require('../audit/auditLog.service');
+  await recordAuditLog({
+    actor: user,
+    actorRole: user.role,
+    actorEmail: user.email,
+    action: 'security.totp_disabled',
+    targetType: 'User',
+    targetId: user._id,
+    ip: reqMeta.ip || '',
+    userAgent: reqMeta.userAgent || '',
+  });
+  return { totpEnabled: false };
+}
+
 module.exports = {
   register,
   login,
@@ -478,4 +566,8 @@ module.exports = {
   getGoogleAuthUrl,
   handleGoogleCallback,
   exchangeOAuthCode,
+  getTotpStatus,
+  setupTotp,
+  enableTotp,
+  disableTotp,
 };

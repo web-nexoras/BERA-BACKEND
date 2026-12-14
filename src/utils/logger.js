@@ -19,7 +19,55 @@ require('winston').addColors(LOG_COLORS);
 
 const timestampFormat = format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' });
 
+const REDACTED_KEYS = new Set([
+  'password',
+  'currentpassword',
+  'newpassword',
+  'confirmpassword',
+  'token',
+  'accesstoken',
+  'refreshtoken',
+  'secret',
+  'totpsecretencrypted',
+  'cardnumber',
+  'cvc',
+  'cvv',
+  'pin',
+  'otp',
+  'store_passwd',
+  'verify_sign',
+]);
+
+function redactObject(value, depth = 0) {
+  if (depth > 5 || value === null || value === undefined) return value;
+  if (Array.isArray(value)) return value.map((item) => redactObject(item, depth + 1));
+  if (typeof value !== 'object') return value;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (REDACTED_KEYS.has(String(k).toLowerCase())) {
+      out[k] = '[REDACTED]';
+    } else {
+      out[k] = redactObject(v, depth + 1);
+    }
+  }
+  return out;
+}
+
+// Redact in place so Winston's internal Symbol keys (level/message/splat) are preserved;
+// rebuilding the object via Object.entries drops them and breaks colorize().
+const redactSensitiveFormat = format((info) => {
+  for (const key of Object.keys(info)) {
+    if (REDACTED_KEYS.has(String(key).toLowerCase())) {
+      info[key] = '[REDACTED]';
+    } else if (info[key] && typeof info[key] === 'object' && !(info[key] instanceof Error)) {
+      info[key] = redactObject(info[key], 1);
+    }
+  }
+  return info;
+})();
+
 const prettyConsoleFormat = format.combine(
+  redactSensitiveFormat,
   format.colorize({ all: true }),
   timestampFormat,
   format.printf(({ timestamp, level, message, ...meta }) => {
@@ -28,7 +76,7 @@ const prettyConsoleFormat = format.combine(
   }),
 );
 
-const jsonFileFormat = format.combine(timestampFormat, format.errors({ stack: true }), format.json());
+const jsonFileFormat = format.combine(redactSensitiveFormat, timestampFormat, format.errors({ stack: true }), format.json());
 
 const logger = createLogger({
   levels: LOG_LEVELS,

@@ -5,6 +5,7 @@ const env = require('../../config/env');
 const asyncHandler = require('../../utils/asyncHandler');
 const { successResponse, createdResponse, errorResponse } = require('../../utils/apiResponse');
 const authService = require('./auth.service');
+const analyticsService = require('../analytics/analytics.service');
 
 const register = asyncHandler(async (req, res) => {
   const user = await authService.register(req.body);
@@ -14,6 +15,10 @@ const register = asyncHandler(async (req, res) => {
 const login = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
   const { user, accessToken, refreshToken } = await authService.login(email, password);
+  const visitorId = req.headers['x-visitor-id'] || req.body.visitorId || '';
+  if (visitorId && user?._id) {
+    await analyticsService.linkVisitorToUser(visitorId, user._id, user.role).catch(() => {});
+  }
   return successResponse(res, 'Logged in successfully.', { user, accessToken, refreshToken });
 });
 
@@ -104,6 +109,28 @@ const exchangeOAuthCode = asyncHandler(async (req, res) => {
   return successResponse(res, 'Logged in with Google successfully.', result);
 });
 
+const getTotpStatus = asyncHandler(async (req, res) => {
+  const result = await authService.getTotpStatus(req.user.id);
+  return successResponse(res, '2-step verification status retrieved.', result);
+});
+
+const setupTotp = asyncHandler(async (req, res) => {
+  const result = await authService.setupTotp(req.user.id);
+  return successResponse(res, '2-step verification setup generated.', result);
+});
+
+const enableTotp = asyncHandler(async (req, res) => {
+  const { getRequestAuditMeta } = require('../audit/auditLog.service');
+  const result = await authService.enableTotp(req.user.id, req.body, getRequestAuditMeta(req));
+  return successResponse(res, '2-step verification enabled.', result);
+});
+
+const disableTotp = asyncHandler(async (req, res) => {
+  const { getRequestAuditMeta } = require('../audit/auditLog.service');
+  const result = await authService.disableTotp(req.user.id, req.body, getRequestAuditMeta(req));
+  return successResponse(res, '2-step verification disabled.', result);
+});
+
 module.exports = {
   register,
   login,
@@ -119,4 +146,8 @@ module.exports = {
   googleLogin,
   googleCallback,
   exchangeOAuthCode,
+  getTotpStatus,
+  setupTotp,
+  enableTotp,
+  disableTotp,
 };

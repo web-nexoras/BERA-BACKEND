@@ -40,8 +40,17 @@ const updateSettingsSchema = requireAtLeastOneField(
       currency: z.string().trim().length(3).toUpperCase().optional(),
       deliveryChargeInsideDhaka: z.coerce.number().nonnegative().optional(),
       deliveryChargeOutsideDhaka: z.coerce.number().nonnegative().optional(),
+      insideDhakaDistricts: z.array(z.string().trim().min(1).max(80)).max(64).optional(),
+      insideDhakaAreas: z.array(z.string().trim().min(1).max(80)).max(200).optional(),
       sslcommerzEnabled: z.boolean().optional(),
       codEnabled: z.boolean().optional(),
+      manualPaymentWindowHours: z.coerce.number().int().min(1).max(168).optional(),
+      maxManualPaymentAttempts: z.coerce.number().int().min(1).max(20).optional(),
+      codRequireFirstOrderOtp: z.boolean().optional(),
+      codMaxPerPhonePerDay: z.coerce.number().int().min(1).max(50).optional(),
+      codMaxPerIpPerDay: z.coerce.number().int().min(1).max(100).optional(),
+      codAbuseCancellationThreshold: z.coerce.number().int().min(1).max(20).optional(),
+      codRequireAdvanceShipping: z.boolean().optional(),
       mobileBankingProviders: z
         .array(
           z.object({
@@ -61,6 +70,10 @@ const updateSettingsSchema = requireAtLeastOneField(
   'At least one setting must be provided',
 );
 
+const paymentMethodParamSchema = z.object({
+  method: z.enum(['bkash', 'nagad', 'rocket']),
+});
+
 module.exports = {
   monthlySalesQuerySchema,
   limitOnlyQuerySchema,
@@ -68,4 +81,5 @@ module.exports = {
   customerQuerySchema,
   customerIdParamSchema,
   updateSettingsSchema,
+  paymentMethodParamSchema,
 };

@@ -55,9 +55,47 @@ const refundSchema = z.object({
   amount: z.coerce.number().positive('Refund amount must be greater than zero').optional(),
 });
 
+const submitManualPaymentSchema = z.object({
+  orderId: objectId('orderId'),
+  provider: z.enum(['bkash', 'nagad', 'rocket']),
+  trxId: z.string({ error: 'Transaction ID is required' }).trim().min(8).max(20),
+  senderNumber: z.string({ error: 'Sender mobile number is required' }).trim().min(10).max(20),
+});
+
+const correctTrxIdSchema = z.object({
+  trxId: z.string({ error: 'New Transaction ID is required' }).trim().min(8).max(20),
+});
+
+const adminVerifyManualSchema = z
+  .object({
+    action: z.enum(['verify', 'reject']),
+    receivedAmount: z.coerce.number().positive().optional(),
+    rejectionReason: z.string().trim().min(4).max(400).optional(),
+    adminNote: z.string().trim().max(500).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.action === 'verify' && (data.receivedAmount === undefined || !Number.isFinite(data.receivedAmount) || data.receivedAmount <= 0)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['receivedAmount'],
+        message: 'Enter the actual received amount (> 0 BDT) from your wallet app.',
+      });
+    }
+    if (data.action === 'reject' && (!data.rejectionReason || data.rejectionReason.trim().length < 4)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['rejectionReason'],
+        message: 'A rejection reason (at least 4 characters) is required.',
+      });
+    }
+  });
+
 module.exports = {
   initPaymentSchema,
   sslcommerzSuccessSchema,
   paymentQuerySchema,
   refundSchema,
+  submitManualPaymentSchema,
+  correctTrxIdSchema,
+  adminVerifyManualSchema,
 };

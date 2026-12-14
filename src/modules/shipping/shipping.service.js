@@ -7,56 +7,69 @@ const ShippingZone = require('./shipping.model');
 const env = require('../../config/env');
 const Settings = require('../admin/settings.model');
 
-const DEFAULT_ZONES = [
-  {
-    name: 'Inside Dhaka',
-    districts: ['Dhaka', 'Narayanganj', 'Gazipur', 'Manikganj', 'Munshiganj', 'Narsingdi'],
-    charge: env.SHIPPING_CHARGE_INSIDE_DHAKA || 60,
-    estimatedDays: '1-2 days',
-    isActive: true,
-  },
-  {
-    name: 'Outside Dhaka',
-    districts: [
-      'Chittagong', 'Sylhet', 'Rajshahi', 'Khulna', 'Barisal', 'Rangpur', 'Mymensingh',
-      'Comilla', 'Noakhali', 'Feni', 'Lakshmipur', "Cox's Bazar", 'Brahmanbaria', 'Chandpur',
-      'Jessore', 'Satkhira', 'Bogra', 'Pabna', 'Sirajganj', 'Tangail', 'Kishoreganj',
-      'Netrokona', 'Sherpur', 'Jamalpur', 'Dinajpur', 'Kurigram', 'Nilphamari', 'Panchagarh',
-      'Thakurgaon', 'Gaibandha', 'Lalmonirhat', 'Sunamganj', 'Moulvibazar', 'Habiganj',
-      'Jhenaidah', 'Magura', 'Narail', 'Bagerhat', 'Pirojpur', 'Jhalokati', 'Patuakhali',
-      'Bhola', 'Barguna', 'Faridpur', 'Madaripur', 'Shariatpur', 'Rajbari', 'Gopalganj',
-      'Meherpur', 'Chuadanga', 'Kushtia', 'Bandarban', 'Rangamati', 'Khagrachhari',
-    ],
-    charge: env.SHIPPING_CHARGE_OUTSIDE_DHAKA || 120,
-    estimatedDays: '3-5 days',
-    isActive: true,
-  },
-];
-
-const getShippingCharge = async (district) => {
+const getShippingCharge = async (district, area = '') => {
   const normalizedDistrict = String(district || '').trim().toLowerCase();
-  const zone = normalizedDistrict
+  const normalizedArea = String(area || '').trim().toLowerCase();
+  const settings = await Settings.getSettings();
+
+  const insideDistricts = new Set(
+    (Array.isArray(settings.insideDhakaDistricts) && settings.insideDhakaDistricts.length > 0
+      ? settings.insideDhakaDistricts
+      : ['Dhaka']
+    )
+      .map((item) => String(item || '').trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const insideAreas = new Set(
+    (Array.isArray(settings.insideDhakaAreas) ? settings.insideDhakaAreas : [])
+      .map((item) => String(item || '').trim().toLowerCase())
+      .filter(Boolean),
+  );
+
+  // Check active custom ShippingZone if configured explicitly
+  const customZone = normalizedDistrict
     ? await ShippingZone.findOne({ isActive: true, districts: normalizedDistrict })
       .collation({ locale: 'en', strength: 2 })
       .lean()
     : null;
-  if (zone) return { zone, charge: zone.charge, estimatedDays: zone.estimatedDays };
 
-  // Use Outside Dhaka when no zone matches.
-  const fallbackZone = await ShippingZone.findOne({ isActive: true, name: 'outside dhaka' })
-    .collation({ locale: 'en', strength: 2 })
-    .lean();
-  const settings = await Settings.getSettings();
-  const insideDhakaDistricts = new Set(['dhaka', 'narayanganj', 'gazipur', 'manikganj', 'munshiganj', 'narsingdi']);
-  const settingsFallback = insideDhakaDistricts.has(normalizedDistrict)
-    ? settings.deliveryChargeInsideDhaka
-    : settings.deliveryChargeOutsideDhaka;
+  const isInsideByConfig =
+    insideDistricts.has(normalizedDistrict)
+    || (Boolean(normalizedArea) && insideAreas.has(normalizedArea));
+
+  if (isInsideByConfig) {
+    const insideCharge = Number.isFinite(Number(settings.deliveryChargeInsideDhaka))
+      ? Number(settings.deliveryChargeInsideDhaka)
+      : Number(env.SHIPPING_CHARGE_INSIDE_DHAKA ?? 80);
+    return {
+      zone: customZone || null,
+      zoneName: 'Inside Dhaka',
+      isInsideDhaka: true,
+      charge: insideCharge,
+      estimatedDays: customZone?.estimatedDays || '1-2 days',
+    };
+  }
+
+  if (customZone) {
+    return {
+      zone: customZone,
+      zoneName: customZone.name,
+      isInsideDhaka: /inside\s+dhaka/i.test(customZone.name),
+      charge: customZone.charge,
+      estimatedDays: customZone.estimatedDays,
+    };
+  }
+
+  const outsideCharge = Number.isFinite(Number(settings.deliveryChargeOutsideDhaka))
+    ? Number(settings.deliveryChargeOutsideDhaka)
+    : Number(env.SHIPPING_CHARGE_OUTSIDE_DHAKA ?? 150);
+
   return {
-    zone: fallbackZone || null,
-    charge: settingsFallback ?? (insideDhakaDistricts.has(normalizedDistrict)
-      ? env.SHIPPING_CHARGE_INSIDE_DHAKA
-      : env.SHIPPING_CHARGE_OUTSIDE_DHAKA),
-    estimatedDays: fallbackZone?.estimatedDays ?? '3-5 days',
+    zone: null,
+    zoneName: 'Outside Dhaka',
+    isInsideDhaka: false,
+    charge: outsideCharge,
+    estimatedDays: '3-5 days',
   };
 };
 
@@ -93,19 +106,4 @@ const deleteZone = async (id) => {
   return zone;
 };
 
-// Seed defaults on startup.
-const seedDefaultZones = async () => {
-  try {
-    const count = await ShippingZone.countDocuments();
-    if (count === 0) {
-      await ShippingZone.insertMany(DEFAULT_ZONES);
-      logger.info('Default shipping zones seeded', { count: DEFAULT_ZONES.length });
-    } else {
-      logger.info('Shipping zones already exist — skipping seed', { count });
-    }
-  } catch (err) {
-    logger.error('Failed to seed shipping zones', { err: err.message });
-  }
-};
-
-module.exports = { getShippingCharge, getShippingZones, createZone, updateZone, deleteZone, seedDefaultZones };
+module.exports = { getShippingCharge, getShippingZones, createZone, updateZone, deleteZone };

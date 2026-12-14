@@ -74,6 +74,9 @@ const productSchema = new mongoose.Schema(
     },
     totalReviews: { type: Number, default: 0, min: 0 },
     totalSold: { type: Number, default: 0, min: 0 },
+    viewCount: { type: Number, default: 0, min: 0 },
+    cartCount: { type: Number, default: 0, min: 0 },
+    purchaseCount: { type: Number, default: 0, min: 0 },
   },
   {
     timestamps: true,

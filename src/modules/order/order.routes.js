@@ -1,9 +1,11 @@
 'use strict';
 
 const express = require('express');
+const rateLimit = require('express-rate-limit');
+const env = require('../../config/env');
 const orderController = require('./order.controller');
 const { authenticate, optionalAuth, attachSession } = require('../../middlewares/authMiddleware');
-const { isAdmin } = require('../../middlewares/adminMiddleware');
+const { isAdmin, isStaffOrAdmin, isOwner } = require('../../middlewares/adminMiddleware');
 const { validateBody, validateParams, validateQuery } = require('../../middlewares/validateMiddleware');
 const {
   checkoutSchema,
@@ -12,12 +14,29 @@ const {
   orderQuerySchema,
   orderIdParamSchema,
   trackOrderQuerySchema,
+  codOtpSendSchema,
+  codOtpVerifySchema,
+  changePaymentMethodSchema,
+  ownerDeleteOrderSchema,
 } = require('./order.validation');
 
 const router = express.Router();
 
+const codOtpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 8,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => env.NODE_ENV === 'test',
+  message: { success: false, message: 'Too many OTP requests. Please wait 15 minutes.' },
+});
+
 // Public guest-friendly order tracking
 router.get('/track', validateQuery(trackOrderQuerySchema), orderController.trackOrder);
+
+// COD Phone OTP verification (when enabled by Store Settings)
+router.post('/cod-otp/send', optionalAuth, codOtpLimiter, validateBody(codOtpSendSchema), orderController.sendCodOtp);
+router.post('/cod-otp/verify', optionalAuth, codOtpLimiter, validateBody(codOtpVerifySchema), orderController.verifyCodOtp);
 
 // Checkout (logged-in customer or guest session)
 router.post('/checkout', optionalAuth, attachSession, validateBody(checkoutSchema), orderController.checkout);
@@ -32,22 +51,57 @@ router.post(
   validateBody(cancelOrderSchema),
   orderController.cancelMyOrder,
 );
+router.post(
+  '/:orderId/change-payment-method',
+  authenticate,
+  validateParams(orderIdParamSchema),
+  validateBody(changePaymentMethodSchema),
+  orderController.changePaymentMethod,
+);
+router.patch(
+  '/:orderId/hide',
+  authenticate,
+  validateParams(orderIdParamSchema),
+  orderController.softHideMyOrder,
+);
 
-// Admin routes
-router.get('/admin/all', authenticate, isAdmin, validateQuery(orderQuerySchema), orderController.getAllOrders);
-router.get('/admin/:orderId', authenticate, isAdmin, validateParams(orderIdParamSchema), orderController.getOrderById);
+// Admin / Staff routes
+router.get('/admin/all', authenticate, isStaffOrAdmin, validateQuery(orderQuerySchema), orderController.getAllOrders);
+router.get('/admin/:orderId', authenticate, isStaffOrAdmin, validateParams(orderIdParamSchema), orderController.getOrderById);
 router.put(
   '/admin/:orderId/status',
   authenticate,
-  isAdmin,
+  isStaffOrAdmin,
   validateParams(orderIdParamSchema),
   validateBody(updateOrderStatusSchema),
   orderController.updateOrderStatus,
 );
+router.patch(
+  '/admin/:orderId/archive',
+  authenticate,
+  isAdmin,
+  validateParams(orderIdParamSchema),
+  orderController.archiveOrder,
+);
+router.patch(
+  '/admin/:orderId/restore',
+  authenticate,
+  isAdmin,
+  validateParams(orderIdParamSchema),
+  orderController.restoreOrder,
+);
+router.delete(
+  '/admin/:orderId',
+  authenticate,
+  isOwner,
+  validateParams(orderIdParamSchema),
+  validateBody(ownerDeleteOrderSchema),
+  orderController.ownerDeleteOrder,
+);
 router.get(
   '/admin/:orderId/invoice',
   authenticate,
-  isAdmin,
+  isStaffOrAdmin,
   validateParams(orderIdParamSchema),
   orderController.generateInvoice,
 );

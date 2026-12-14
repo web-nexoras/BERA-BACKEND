@@ -15,6 +15,8 @@ const logger = require('./utils/logger');
 const apiRoutes = require('./routes/index');
 const errorMiddleware = require('./middlewares/errorMiddleware');
 const maintenanceMode = require('./middlewares/maintenanceMode');
+const crypto = require('crypto');
+const { expireDueOrdersBatch } = require('./modules/order/orderExpiry.service');
 
 const app = express();
 app.set('trust proxy', env.TRUST_PROXY);
@@ -110,6 +112,26 @@ if (env.SWAGGER_ENABLED) {
 
 app.use('/api/v1', apiRoutes);
 app.use('/api/admin', require('./modules/admin/admin.routes'));
+
+// Secured external cron endpoint (e.g. external scheduler on sleeping free-tier hosts).
+app.post('/api/jobs/expire-orders', async (req, res) => {
+  const configuredSecret = String(env.JOBS_SECRET || '').trim();
+  const providedSecret = String(req.get('x-job-secret') || '').trim();
+  const a = Buffer.from(configuredSecret);
+  const b = Buffer.from(providedSecret);
+  if (!configuredSecret || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(StatusCodes.UNAUTHORIZED).json({
+      success: false,
+      message: 'Unauthorized scheduled job trigger.',
+    });
+  }
+  const summary = await expireDueOrdersBatch();
+  return res.status(StatusCodes.OK).json({
+    success: true,
+    message: 'Order expiry sweep completed.',
+    data: summary,
+  });
+});
 
 app.use((req, res) => {
   res.status(StatusCodes.NOT_FOUND).json({

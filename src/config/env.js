@@ -121,13 +121,20 @@ const envSchema = z.object({
   NOTIFY_EMAIL: optionalEmail('NOTIFY_EMAIL must be a valid email address'),
   EMAIL_SUPPORT_ADDRESS: z.string().email().default('webnexoras.bd@gmail.com'),
 
-  SSLCOMMERZ_STORE_ID: z.string().min(1, 'SSLCOMMERZ_STORE_ID is required'),
-  SSLCOMMERZ_STORE_PASS: z.string().min(1, 'SSLCOMMERZ_STORE_PASS is required'),
+  PAYMENT_SSLCOMMERZ_ENABLED: booleanFlag(false),
+  SSLCOMMERZ_STORE_ID: optionalString(''),
+  SSLCOMMERZ_STORE_PASS: optionalString(''),
   SSLCOMMERZ_IS_LIVE: booleanFlag(false),
   SSLCOMMERZ_SUCCESS_URL: optionalUrl(),
   SSLCOMMERZ_FAIL_URL: optionalUrl(),
   SSLCOMMERZ_CANCEL_URL: optionalUrl(),
   SSLCOMMERZ_IPN_URL: optionalUrl(),
+
+  JOBS_SECRET: optionalString(''),
+  MANUAL_PAYMENT_WINDOW_HOURS: z.coerce.number().int().positive().default(24),
+  TOTP_ENCRYPTION_KEY: optionalString(''),
+  COD_OTP_PROVIDER_URL: optionalUrl(),
+  COD_OTP_PROVIDER_KEY: optionalString(''),
 
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(100),
@@ -138,8 +145,8 @@ const envSchema = z.object({
   PASSWORD_RESET_TOKEN_EXPIRES_IN_MINUTES: z.coerce.number().int().positive().default(30),
   BCRYPT_SALT_ROUNDS: z.coerce.number().int().min(8).max(15).default(12),
 
-  SHIPPING_CHARGE_INSIDE_DHAKA: z.coerce.number().nonnegative().default(60),
-  SHIPPING_CHARGE_OUTSIDE_DHAKA: z.coerce.number().nonnegative().default(120),
+  SHIPPING_CHARGE_INSIDE_DHAKA: z.coerce.number().nonnegative().default(80),
+  SHIPPING_CHARGE_OUTSIDE_DHAKA: z.coerce.number().nonnegative().default(150),
   UNPAID_ORDER_CANCEL_MINUTES: z.coerce.number().int().positive().default(30),
 
   ADMIN_DEFAULT_EMAIL: z.string().email().default('admin@berafashion.com'),
@@ -170,6 +177,11 @@ const envSchema = z.object({
   if (provider === 'brevo') {
     if (!config.BREVO_API_KEY) addError('BREVO_API_KEY', 'BREVO_API_KEY is required when using Brevo');
     if (!config.EMAIL_FROM) addError('EMAIL_FROM', 'EMAIL_FROM is required for Brevo and must be a verified sender');
+  }
+
+  if (config.PAYMENT_SSLCOMMERZ_ENABLED) {
+    if (!config.SSLCOMMERZ_STORE_ID) addError('SSLCOMMERZ_STORE_ID', 'SSLCOMMERZ_STORE_ID is required when PAYMENT_SSLCOMMERZ_ENABLED=true');
+    if (!config.SSLCOMMERZ_STORE_PASS) addError('SSLCOMMERZ_STORE_PASS', 'SSLCOMMERZ_STORE_PASS is required when PAYMENT_SSLCOMMERZ_ENABLED=true');
   }
 });
 

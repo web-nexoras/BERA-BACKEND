@@ -84,6 +84,17 @@ const oauthExchangeSchema = z.object({
   code: z.string({ error: 'Authorization code is required' }).trim().min(1, 'Authorization code is required'),
 });
 
+const enableTotpSchema = z.object({
+  secret: z.string({ error: 'Setup secret is required' }).trim().min(16).max(128),
+  code: z.string({ error: '6-digit verification code is required' }).trim().regex(/^\d{6}$/, 'Code must be 6 digits'),
+  currentPassword: z.string({ error: 'Current password is required' }).min(1, 'Current password is required'),
+});
+
+const disableTotpSchema = z.object({
+  code: z.string({ error: '6-digit verification code is required' }).trim().regex(/^\d{6}$/, 'Code must be 6 digits'),
+  currentPassword: z.string({ error: 'Current password is required' }).min(1, 'Current password is required'),
+});
+
 module.exports = {
   registerSchema,
   loginSchema,
@@ -97,4 +108,6 @@ module.exports = {
   refreshTokenSchema: optionalRefreshTokenBody,
   logoutSchema: optionalRefreshTokenBody,
   oauthExchangeSchema,
+  enableTotpSchema,
+  disableTotpSchema,
 };

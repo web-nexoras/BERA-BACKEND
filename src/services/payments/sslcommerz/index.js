@@ -3,10 +3,10 @@
 const axios = require('axios');
 const crypto = require('crypto');
 const { StatusCodes } = require('http-status-codes');
-const env = require('../../config/env');
-const logger = require('../../utils/logger');
-const AppError = require('../../utils/AppError');
-const { sanitizeGatewayPayload, extractMaskedCardMetadata } = require('./paymentProvider.interface');
+const env = require('../../../config/env');
+const logger = require('../../../utils/logger');
+const AppError = require('../../../utils/AppError');
+const { sanitizeGatewayPayload, extractMaskedCardMetadata } = require('../paymentProvider.interface');
 
 const SSL_SANDBOX_BASE = 'https://sandbox.sslcommerz.com';
 const SSL_LIVE_BASE = 'https://securepay.sslcommerz.com';
@@ -67,6 +67,9 @@ async function initPayment({
   providerCode = '',
   paymentMethodLabel = '',
 }) {
+  if (!env.PAYMENT_SSLCOMMERZ_ENABLED) {
+    throw new AppError('SSLCommerz payment gateway is currently disabled.', StatusCodes.NOT_FOUND);
+  }
   const totalAmount = Number(order?.pricing?.total ?? 0);
   if (!Number.isFinite(totalAmount) || totalAmount < 10) {
     throw new AppError('SSLCommerz online payment requires a minimum order total of BDT 10.', StatusCodes.BAD_REQUEST);
@@ -168,6 +171,9 @@ async function initPayment({
 }
 
 async function verifyCallback(sslData, { payment, order, requireSignature = false }) {
+  if (!env.PAYMENT_SSLCOMMERZ_ENABLED) {
+    return { valid: false, reason: 'gateway_disabled', markFailed: false };
+  }
   const { val_id, status } = sslData || {};
   const hasSignature = Boolean(sslData?.verify_sign && sslData?.verify_key);
   if ((requireSignature || hasSignature) && !verifyIPNHash(sslData)) {

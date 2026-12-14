@@ -1,8 +1,0 @@
-node_modules
-scripts
-test
-logs
-.env
-.env.*
-!.env.example
-*.md

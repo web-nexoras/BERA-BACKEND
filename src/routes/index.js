@@ -29,6 +29,7 @@ router.use('/orders', require('../modules/order/order.routes'));
 router.use('/payments', require('../modules/payment/payment.routes'));
 router.use('/returns', require('../modules/return/return.routes'));
 router.use('/shipping', require('../modules/shipping/shipping.routes'));
+router.use('/analytics', require('../modules/analytics/analytics.routes'));
 router.use('/admin', require('../modules/admin/admin.routes'));
 
 module.exports = router;

@@ -57,13 +57,6 @@ async function bootstrap() {
   try {
     await connectDB();
 
-    try {
-      const { seedDefaultZones } = require('./modules/shipping/shipping.service');
-      await seedDefaultZones();
-    } catch (seedErr) {
-      logger.warn('Shipping zone seeding skipped', { error: seedErr.message });
-    }
-
     const initialPort = env.PORT;
     const { server, port: boundPort } = await listenWithPortFallback(initialPort);
     syncLocalPortUrls(initialPort, boundPort);

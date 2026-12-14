@@ -39,7 +39,7 @@ Node.js (CommonJS), Express 4, MongoDB with Mongoose, Redis with ioredis, Zod va
 - npm.
 - A MongoDB database. Checkout uses MongoDB transactions; use a replica set (including a single-node replica set for local development) for transaction support.
 - Redis is used for caching and distributed job locks. The cache layer degrades when Redis is unavailable, but configure Redis for reliable production caching and job coordination.
-- Credentials for Cloudinary, Brevo, and SSLCommerz are required by the current startup environment validation, even if you are not exercising those integrations locally.
+- Credentials for Cloudinary and email delivery (Brevo or SMTP) are required by startup validation. Payment gateway credentials (`SSLCOMMERZ_*`) are only required when `PAYMENT_SSLCOMMERZ_ENABLED=true`.
 
 ## Getting started
 
@@ -75,8 +75,11 @@ The application loads `.env` from the project working directory and validates co
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Required Cloudinary credentials for image uploads. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | SMTP server settings and Gmail App Password credentials used by Nodemailer. |
 | `NOTIFY_EMAIL` | Email address for admin alerts and scheduled reports; defaults to `ADMIN_DEFAULT_EMAIL` when omitted. |
-| `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASS`, `SSLCOMMERZ_IS_LIVE` | Payment gateway credentials and sandbox/live selection. Store credentials are required at startup. |
-| `SSLCOMMERZ_SUCCESS_URL`, `SSLCOMMERZ_FAIL_URL`, `SSLCOMMERZ_CANCEL_URL`, `SSLCOMMERZ_IPN_URL` | Payment callback URLs. Set these to publicly reachable HTTPS endpoints in deployed environments. |
+| `PAYMENT_SSLCOMMERZ_ENABLED` | Set to `false` (default) to disable SSLCommerz UI, checkout selection, and callback routes (404). |
+| `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASS`, `SSLCOMMERZ_IS_LIVE` | Gateway credentials required only when `PAYMENT_SSLCOMMERZ_ENABLED=true`. |
+| `SSLCOMMERZ_SUCCESS_URL`, `SSLCOMMERZ_FAIL_URL`, `SSLCOMMERZ_CANCEL_URL`, `SSLCOMMERZ_IPN_URL` | Payment callback URLs when SSLCommerz is enabled. |
+| `JOBS_SECRET` | Shared secret header (`X-Job-Secret`) for `POST /api/jobs/expire-orders`. |
+| `MANUAL_PAYMENT_WINDOW_HOURS` | Hours before awaiting/unpaid manual orders expire and release stock (default `24`). |
 | `CORS_ORIGINS` | Comma-separated allowlist of frontend origins. Requests without an Origin header are allowed. |
 | `RATE_LIMIT_WINDOW_MS`, `RATE_LIMIT_MAX_REQUESTS`, `AUTH_RATE_LIMIT_MAX` | General and authentication rate limits. |
 | `OTP_EXPIRES_IN_MINUTES`, `EMAIL_VERIFICATION_EXPIRES_HOURS`, `PASSWORD_RESET_TOKEN_EXPIRES_IN_MINUTES` | OTP, email verification, and password reset expiry. |
@@ -225,6 +228,19 @@ Feature modules include auth, user, category, brand, product, variant, inventory
 - MongoDB transaction support is important for checkout, payment/order updates, and stock consistency.
 - Redis is helpful for response caching and coordinating scheduled jobs across instances. Check logs and monitoring for connection errors.
 - Logs are written through Winston; local log files/directories are excluded from Git.
+
+## Enabling SSLCommerz Later
+
+By default, `PAYMENT_SSLCOMMERZ_ENABLED=false` disables SSLCommerz across both API and storefront:
+- `GET /api/v1/payments/config` hides SSLCommerz and surfaces only active Cash on Delivery and manual mobile banking channels.
+- `/api/v1/payments/sslcommerz/*` and `/api/v1/payments/initiate` return `404`.
+- Selecting `paymentMethod: "sslcommerz"` at checkout is rejected.
+
+The SSLCommerz provider implementation lives under `src/services/payments/sslcommerz/index.js`. To re-enable it later:
+1. Set `PAYMENT_SSLCOMMERZ_ENABLED=true` in `.env`.
+2. Supply `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASS`, and `SSLCOMMERZ_IS_LIVE` (`false` for sandbox, `true` for live).
+3. Configure HTTPS callback overrides (`SSLCOMMERZ_SUCCESS_URL`, `SSLCOMMERZ_FAIL_URL`, `SSLCOMMERZ_CANCEL_URL`, `SSLCOMMERZ_IPN_URL`) if your deployment requires custom callback domains.
+4. Enable SSLCommerz in Admin Payment Settings and restart the backend server.
 
 ## Available npm scripts
 

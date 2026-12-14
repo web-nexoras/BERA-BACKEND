@@ -2,7 +2,7 @@
 
 const { StatusCodes } = require('http-status-codes');
 const AppError = require('../../utils/AppError');
-const sslcommerzProvider = require('./sslcommerz.provider');
+const sslcommerzProvider = require('./sslcommerz');
 
 const providers = new Map([[sslcommerzProvider.name, sslcommerzProvider]]);
 

@@ -40,6 +40,7 @@ const getChargeSchema = z
       .trim()
       .min(2, 'District must be at least 2 characters')
       .max(100, 'District cannot exceed 100 characters'),
+    area: z.string().trim().max(100).optional(),
   })
   .strict();
 

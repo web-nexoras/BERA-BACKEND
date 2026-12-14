@@ -118,5 +118,5 @@ test('Zod 4 validation keeps custom required and invalid-value messages', () => 
 
   const paymentMethod = checkoutSchema.shape.paymentMethod;
   assert.equal(paymentMethod.safeParse(undefined).error.issues[0].message, 'Payment method is required');
-  assert.equal(paymentMethod.safeParse('card').error.issues[0].message, 'Payment method must be "cod" or "sslcommerz"');
+  assert.equal(paymentMethod.safeParse('invalid_method').error.issues[0].message, 'Unsupported payment method');
 });

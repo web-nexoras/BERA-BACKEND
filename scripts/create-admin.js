@@ -21,19 +21,25 @@ async function createOrPromoteAdmin() {
     throw new Error('Refusing to use the default admin password in production.');
   }
 
+  const requestedRole = process.argv.includes('--owner')
+    ? 'owner'
+    : (['owner', 'admin', 'staff'].includes(String(process.env.ADMIN_ROLE || '').toLowerCase())
+      ? String(process.env.ADMIN_ROLE).toLowerCase()
+      : 'admin');
+
   await connectDB();
   connected = true;
   const email = env.ADMIN_DEFAULT_EMAIL.trim().toLowerCase();
   let user = await User.findOne({ email }).select('+password');
   const created = !user;
-  if (!user) user = new User({ name: 'Administrator', email });
+  if (!user) user = new User({ name: requestedRole === 'owner' ? 'Store Owner' : 'Administrator', email });
 
   user.password = env.ADMIN_DEFAULT_PASSWORD;
-  user.role = 'admin';
+  user.role = requestedRole;
   user.isEmailVerified = true;
   await user.save();
 
-  console.log(`${created ? 'Created' : 'Promoted'} admin user: ${email}`);
+  console.log(`${created ? 'Created' : 'Promoted'} ${requestedRole} user: ${email}`);
 }
 
 createOrPromoteAdmin()

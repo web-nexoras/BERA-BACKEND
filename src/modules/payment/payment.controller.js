@@ -1,10 +1,19 @@
 'use strict';
 
+const multer = require('multer');
 const asyncHandler = require('../../utils/asyncHandler');
 const paymentService = require('./payment.service');
+const manualPaymentService = require('./manualPayment.service');
+const { getRequestAuditMeta } = require('../audit/auditLog.service');
 const env = require('../../config/env');
 const { successResponse, paginatedResponse } = require('../../utils/apiResponse');
+const AppError = require('../../utils/AppError');
 const { StatusCodes } = require('http-status-codes');
+
+const uploadScreenshotMiddleware = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 },
+}).single('screenshot');
 
 const getPaymentConfig = asyncHandler(async (req, res) => {
   const config = await paymentService.getPublicPaymentConfig();
@@ -101,4 +110,67 @@ const processRefund = asyncHandler(async (req, res) => {
   return successResponse(res, 'Refund processed', payment);
 });
 
-module.exports = { getPaymentConfig, initiatePayment, sslcommerzSuccess, sslcommerzFail, sslcommerzCancel, sslcommerzIPN, getMyTransactions, getAllTransactions, processRefund };
+const parseOptionalScreenshot = (req, res, next) => {
+  if (!req.is('multipart/form-data')) return next();
+  return uploadScreenshotMiddleware(req, res, (err) => {
+    if (err) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return next(new AppError('Payment screenshot must not exceed 2 MB.', StatusCodes.BAD_REQUEST));
+      }
+      return next(new AppError(err.message || 'Invalid screenshot upload.', StatusCodes.BAD_REQUEST));
+    }
+    return next();
+  });
+};
+
+const submitManualPayment = asyncHandler(async (req, res) => {
+  const result = await manualPaymentService.submitManualPayment({
+    userId: req.user.id,
+    orderId: req.body.orderId,
+    provider: req.body.provider,
+    trxId: req.body.trxId,
+    senderNumber: req.body.senderNumber,
+    screenshotBuffer: req.file?.buffer || null,
+    reqMeta: getRequestAuditMeta(req),
+  });
+  return successResponse(res, 'Payment submitted and awaiting team verification.', result, StatusCodes.CREATED);
+});
+
+const correctManualTrxId = asyncHandler(async (req, res) => {
+  const result = await manualPaymentService.correctManualTrxId({
+    userId: req.user.id,
+    orderId: req.params.orderId,
+    trxId: req.body.trxId,
+    reqMeta: getRequestAuditMeta(req),
+  });
+  return successResponse(res, 'Transaction ID updated cleanly.', result);
+});
+
+const verifyManualPayment = asyncHandler(async (req, res) => {
+  const result = await manualPaymentService.verifyManualPaymentByAdmin({
+    adminId: req.user.id,
+    orderId: req.params.orderId,
+    action: req.body.action,
+    receivedAmount: req.body.receivedAmount,
+    rejectionReason: req.body.rejectionReason,
+    adminNote: req.body.adminNote,
+    reqMeta: getRequestAuditMeta(req),
+  });
+  return successResponse(res, 'Payment verification recorded.', result);
+});
+
+module.exports = {
+  getPaymentConfig,
+  initiatePayment,
+  sslcommerzSuccess,
+  sslcommerzFail,
+  sslcommerzCancel,
+  sslcommerzIPN,
+  getMyTransactions,
+  getAllTransactions,
+  processRefund,
+  parseOptionalScreenshot,
+  submitManualPayment,
+  correctManualTrxId,
+  verifyManualPayment,
+};

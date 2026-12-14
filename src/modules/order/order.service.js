@@ -1,28 +1,33 @@
 ﻿'use strict';
 
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const { StatusCodes } = require('http-status-codes');
 const Order = require('./order.model');
 const Payment = require('../payment/payment.model');
+const PaymentAttempt = require('../payment/paymentAttempt.model');
 const Cart = require('../cart/cart.model');
 const shippingService = require('../shipping/shipping.service');
-const { reserveStock, releaseStock } = require('../inventory/inventory.service');
+const { reserveStock } = require('../inventory/inventory.service');
 const { markCouponUsed, validateCoupon } = require('../coupon/coupon.service');
+const { checkCodAbuseAndLimits } = require('./codProtection.service');
+const {
+  releaseOrderStockIdempotent,
+  expireSingleOrderIfDue,
+  expireDueOrdersBatch,
+} = require('./orderExpiry.service');
+const { recordAuditLog } = require('../audit/auditLog.service');
 const emailService = require('../../services/email.service');
 const AppError = require('../../utils/AppError');
 const logger = require('../../utils/logger');
-const { calculatePagination, getSkip, sanitizePhoneNumber } = require('../../utils/helpers');
-
-const ORDER_STATUS_TRANSITIONS = {
-  pending: ['confirmed', 'cancelled'],
-  confirmed: ['processing', 'cancelled'],
-  processing: ['shipped', 'cancelled'],
-  shipped: ['delivered'],
-  delivered: ['return_requested'],
-  return_requested: ['returned'],
-  cancelled: [],
-  returned: [],
-};
+const env = require('../../config/env');
+const { calculatePagination, getSkip, sanitizePhoneNumber, generateDailyOrderNumber } = require('../../utils/helpers');
+const {
+  ORDER_STATUS_TRANSITIONS,
+  MANUAL_PAYMENT_METHODS,
+  canTransitionOrderStatus,
+  isPermanentDeleteBlocked,
+} = require('../../constants/orderStateMachine');
 
 function isDuplicateOrderNumberError(err) {
   return err?.code === 11000 && Boolean(
@@ -30,20 +35,78 @@ function isDuplicateOrderNumberError(err) {
   );
 }
 
+function isTransientTransactionError(err) {
+  return Boolean(
+    err?.hasErrorLabel?.('TransientTransactionError')
+    || err?.code === 112
+    || /Write conflict/i.test(String(err?.message || '')),
+  );
+}
+
+function computeCartSignature(items) {
+  const canonical = [...items]
+    .map((i) => `${String(i.variant._id || i.variant)}:${i.quantity}`)
+    .sort()
+    .join('|');
+  return crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 32);
+}
+
+async function computeCustomerRisk(userId, phone) {
+  const orConds = [];
+  if (userId) orConds.push({ user: userId });
+  if (phone) orConds.push({ 'shippingAddress.phone': phone });
+  if (!orConds.length) return { cancelledCount: 0, isHighRiskCustomer: false };
+
+  const Settings = require('../admin/settings.model');
+  const settings = await Settings.getSettings();
+  const threshold = Number(settings.codAbuseCancellationThreshold ?? 2);
+  const cancelledCount = await Order.countDocuments({
+    $or: orConds,
+    orderStatus: { $in: ['cancelled', 'expired'] },
+  });
+  return {
+    cancelledCount,
+    isHighRiskCustomer: cancelledCount >= threshold,
+  };
+}
+
 // Reserve stock and create the order atomically.
 async function checkout(userId, sessionId, data, paymentOptions = {}) {
   const { shippingAddress, paymentMethod, couponCode, notes } = data;
   const Settings = require('../admin/settings.model');
   const settings = await Settings.getSettings();
+
   if (paymentMethod === 'cod' && !settings.codEnabled) {
     throw new AppError('Cash on delivery is currently unavailable.', StatusCodes.CONFLICT);
+  }
+  if (paymentMethod === 'sslcommerz' && !env.PAYMENT_SSLCOMMERZ_ENABLED) {
+    throw new AppError('SSLCommerz payment gateway is disabled.', StatusCodes.NOT_FOUND);
   }
   if (paymentMethod === 'sslcommerz' && !settings.sslcommerzEnabled) {
     throw new AppError('Online payment is currently unavailable.', StatusCodes.CONFLICT);
   }
+  if (MANUAL_PAYMENT_METHODS.includes(paymentMethod)) {
+    const cfg = settings.manualPaymentMethods?.[paymentMethod];
+    if (!cfg?.enabled || !cfg?.number) {
+      throw new AppError(`${paymentMethod.toUpperCase()} payment is currently unavailable.`, StatusCodes.CONFLICT);
+    }
+  }
+
   const normalizedPhone = sanitizePhoneNumber(shippingAddress.phone);
   if (!normalizedPhone) throw new AppError('Please provide a valid Bangladeshi phone number.', StatusCodes.BAD_REQUEST);
   shippingAddress.phone = normalizedPhone;
+
+  const idempotencyKey = paymentOptions.idempotencyKey ? String(paymentOptions.idempotencyKey).trim() : '';
+  if (idempotencyKey && userId) {
+    const existingByIdem = await Order.findOne({ user: userId, idempotencyKey, softDeleted: { $ne: true } });
+    if (existingByIdem) {
+      const checked = await expireSingleOrderIfDue(existingByIdem.toObject());
+      if (checked.orderStatus !== 'expired') {
+        const existingPayment = await Payment.findOne({ order: existingByIdem._id });
+        return { order: checked, payment: existingPayment, paymentUrl: null, reused: true };
+      }
+    }
+  }
 
   const cartQuery = userId ? { user: userId } : { sessionId };
   const cart = await Cart.findOne(cartQuery)
@@ -67,12 +130,44 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
     }
   }
 
+  const itemsSignature = computeCartSignature(cart.items);
+  // Prevent duplicate open Awaiting Payment orders for same user & items while inside payment window
+  if (userId && paymentMethod !== 'cod') {
+    const existingOpen = await Order.findOne({
+      user: userId,
+      itemsSignature,
+      orderStatus: 'awaiting_payment',
+      paymentStatus: 'unpaid',
+      softDeleted: { $ne: true },
+      paymentExpiresAt: { $gt: new Date() },
+    });
+    if (existingOpen) {
+      const existingPayment = await Payment.findOne({ order: existingOpen._id });
+      const clearQuery = { user: userId };
+      await Cart.findOneAndUpdate(clearQuery, { items: [], appliedCoupon: null });
+      return { order: existingOpen, payment: existingPayment, paymentUrl: null, reused: true };
+    }
+  }
+
+  if (paymentMethod === 'cod') {
+    await checkCodAbuseAndLimits({
+      userId,
+      phone: normalizedPhone,
+      clientIp: paymentOptions.clientIp || '',
+      settings,
+    });
+  }
+
   const checkoutItems = cart.items.map((item) => ({
     ...item.toObject(),
     price: item.variant.price,
   }));
+  // Always compute subtotal, shipping, discount, and total strictly server-side from database values.
   const subtotal = checkoutItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const { charge: shippingCharge } = await shippingService.getShippingCharge(shippingAddress.district);
+  const { charge: shippingCharge, zoneName } = await shippingService.getShippingCharge(
+    shippingAddress.district,
+    shippingAddress.area,
+  );
   let discountAmount = 0;
   let couponId = null;
   if (couponCode) {
@@ -92,27 +187,52 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
     };
   });
 
+  const windowHours = Number(settings.manualPaymentWindowHours || env.MANUAL_PAYMENT_WINDOW_HOURS || 24);
+  const paymentExpiresAt = paymentMethod === 'cod' && !settings.codRequireAdvanceShipping
+    ? null
+    : new Date(Date.now() + windowHours * 60 * 60 * 1000);
+
+  const codRequiresAdvance = paymentMethod === 'cod' && Boolean(settings.codRequireAdvanceShipping);
+  const initialOrderStatus = paymentMethod === 'cod' && !codRequiresAdvance ? 'pending' : 'awaiting_payment';
+  const initialPaymentStatus = paymentMethod === 'cod' && !codRequiresAdvance ? 'cod_pending' : 'unpaid';
+  const orderNumber = await generateDailyOrderNumber();
+
   const session = await mongoose.startSession();
   let order;
   let payment;
   try {
     let committed = false;
-    for (let attempt = 1; attempt <= 3; attempt += 1) {
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
       order = undefined;
       payment = undefined;
       try {
         session.startTransaction();
         [order] = await Order.create([{
+          orderNumber,
           user: userId || null,
           guestEmail: userId ? null : (shippingAddress.email || null),
           guestPhone: userId ? null : (shippingAddress.phone || null),
           items: orderItems,
           shippingAddress,
-          pricing: { subtotal, shippingCharge, discountAmount, couponCode: couponCode || null, couponId: couponId || null, total },
+          pricing: {
+            subtotal,
+            shippingCharge,
+            zoneName: zoneName || '',
+            discountAmount,
+            couponCode: couponCode || null,
+            couponId: couponId || null,
+            total,
+          },
           paymentMethod,
-          paymentStatus: 'pending',
-          orderStatus: paymentMethod === 'cod' ? 'confirmed' : 'pending',
-          statusHistory: [{ status: paymentMethod === 'cod' ? 'confirmed' : 'pending', note: 'Order created', updatedAt: new Date() }],
+          paymentStatus: initialPaymentStatus,
+          orderStatus: initialOrderStatus,
+          idempotencyKey: idempotencyKey || null,
+          itemsSignature,
+          clientIp: paymentOptions.clientIp || '',
+          codAdvanceRequiredAmount: codRequiresAdvance ? shippingCharge : 0,
+          balanceDue: codRequiresAdvance ? shippingCharge : 0,
+          paymentExpiresAt,
+          statusHistory: [{ status: initialOrderStatus, note: 'Order created', updatedAt: new Date() }],
           notes: notes || '',
         }], { session });
 
@@ -123,11 +243,11 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
         [payment] = await Payment.create([{
           order: order._id,
           user: userId || null,
-          gateway: paymentMethod === 'cod' ? 'cod' : 'sslcommerz',
+          gateway: paymentMethod === 'cod' ? null : (paymentMethod === 'sslcommerz' ? 'sslcommerz' : null),
           method: paymentMethod,
-          paymentChannel: data.paymentChannel || (paymentMethod === 'cod' ? 'cod' : null),
-          paymentMethodLabel: data.paymentMethodLabel || (paymentMethod === 'cod' ? 'Cash on Delivery' : ''),
-          ...(paymentOptions.idempotencyKey ? { idempotencyKey: paymentOptions.idempotencyKey } : {}),
+          paymentChannel: data.paymentChannel || (paymentMethod === 'cod' ? 'cod' : 'mobile_banking'),
+          paymentMethodLabel: data.paymentMethodLabel || (paymentMethod === 'cod' ? 'Cash on Delivery' : paymentMethod.toUpperCase()),
+          ...(idempotencyKey ? { idempotencyKey } : {}),
           amount: total,
           status: 'pending',
         }], { session });
@@ -141,11 +261,14 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
         break;
       } catch (err) {
         if (session.inTransaction()) await session.abortTransaction();
-        if (isDuplicateOrderNumberError(err) && attempt < 3) continue;
+        if ((isDuplicateOrderNumberError(err) || isTransientTransactionError(err)) && attempt < 5) {
+          await new Promise((r) => setTimeout(r, 10 * attempt));
+          continue;
+        }
         throw err;
       }
     }
-    if (!committed) throw new AppError('Could not create a unique order number.', StatusCodes.CONFLICT);
+    if (!committed) throw new AppError('Could not create order safely; please try again.', StatusCodes.CONFLICT);
   } finally {
     await session.endSession();
   }
@@ -170,8 +293,7 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
     }
   };
 
-  // Send COD confirmation immediately; SSLCommerz sends confirmation after gateway verification.
-  if (paymentMethod !== 'sslcommerz') {
+  if (paymentMethod === 'cod') {
     if (process.env.NODE_ENV === 'test') {
       await sendConfirmationEmailSafely();
     } else {
@@ -180,10 +302,30 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
   }
 
   logger.info('Order placed', { orderId: order._id, orderNumber: order.orderNumber, paymentMethod });
+  const analyticsService = require('../analytics/analytics.service');
+  for (const item of orderItems) {
+    await analyticsService.trackEventSafe(
+      {
+        eventType: 'order_complete',
+        visitorId: paymentOptions.visitorId || sessionId || (userId ? `user:${userId}` : ''),
+        productId: item.product,
+        variantId: item.variant,
+        orderId: order._id,
+        quantity: item.quantity,
+        path: '/checkout',
+      },
+      {
+        userId: userId || null,
+        userRole: paymentOptions.userRole || '',
+        userAgent: paymentOptions.userAgent || '',
+        sessionId: sessionId || '',
+      },
+    );
+  }
   let paymentUrl = null;
   let paymentInitFailed = false;
   let paymentInitError = null;
-  if (paymentMethod === 'sslcommerz') {
+  if (paymentMethod === 'sslcommerz' && env.PAYMENT_SSLCOMMERZ_ENABLED) {
     try {
       const paymentService = require('../payment/payment.service');
       let user;
@@ -206,11 +348,12 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
 }
 
 async function getOrders(userId, query = {}) {
+  await expireDueOrdersBatch();
   const page = parseInt(query.page) || 1;
   const limit = Math.min(parseInt(query.limit) || 10, 50);
   const skip = getSkip(page, limit);
 
-  const filter = { user: userId };
+  const filter = { user: userId, hiddenByCustomer: { $ne: true }, softDeleted: { $ne: true } };
   if (query.status) filter.orderStatus = query.status;
 
   const [orders, total] = await Promise.all([
@@ -222,19 +365,26 @@ async function getOrders(userId, query = {}) {
 }
 
 async function getOrderById(userId, orderId) {
-  const order = await Order.findOne({ _id: orderId, user: userId }).lean();
+  let order = await Order.findOne({ _id: orderId, user: userId, softDeleted: { $ne: true } }).lean();
   if (!order) throw new AppError('Order not found', StatusCodes.NOT_FOUND);
-  const payment = await Payment.findOne({ order: order._id })
-    .select('gateway method paymentChannel paymentMethodLabel maskedCard transactionId status paidAt')
-    .lean();
-  return { ...order, paymentDetails: payment || null };
+  order = await expireSingleOrderIfDue(order);
+  const [payment, paymentAttempts] = await Promise.all([
+    Payment.findOne({ order: order._id })
+      .select('gateway method paymentChannel paymentMethodLabel maskedCard transactionId status paidAt')
+      .lean(),
+    PaymentAttempt.find({ order: order._id })
+      .sort({ createdAt: -1 })
+      .select('-submittedIp')
+      .lean(),
+  ]);
+  return { ...order, paymentDetails: payment || null, paymentAttempts };
 }
 
 async function _cancelOrder(orderId, reason, updatedBy, userId = null) {
   const session = await mongoose.startSession();
   try {
     session.startTransaction();
-    const orderFilter = { _id: orderId };
+    const orderFilter = { _id: orderId, softDeleted: { $ne: true } };
     if (userId) orderFilter.user = userId;
     const currentOrder = await Order.findOne(orderFilter).session(session);
     if (!currentOrder) throw new AppError('Order not found', StatusCodes.NOT_FOUND);
@@ -251,17 +401,12 @@ async function _cancelOrder(orderId, reason, updatedBy, userId = null) {
         { session, returnDocument: 'after' },
       );
       if (!refundPending) throw new AppError('Payment changed while cancelling order.', StatusCodes.CONFLICT);
-      paymentStatus = 'paid';
     } else if (payment && ['pending', 'failed'].includes(payment.status)) {
-      const cancelledPayment = await Payment.findOneAndUpdate(
+      await Payment.findOneAndUpdate(
         { _id: payment._id, status: payment.status },
         { $set: { status: 'cancelled' } },
-        { session, returnDocument: 'after' },
+        { session },
       );
-      if (!cancelledPayment) throw new AppError('Payment changed while cancelling order.', StatusCodes.CONFLICT);
-      paymentStatus = payment.status === 'failed' ? 'failed' : 'pending';
-    } else if (payment?.status === 'refunded') {
-      paymentStatus = 'refunded';
     }
 
     const cancelledOrder = await Order.findOneAndUpdate(
@@ -274,9 +419,12 @@ async function _cancelOrder(orderId, reason, updatedBy, userId = null) {
     );
     if (!cancelledOrder) throw new AppError('Order status changed; refresh and try again.', StatusCodes.CONFLICT);
 
-    for (const item of cancelledOrder.items) {
-      await releaseStock(String(item.variant), item.quantity, session, cancelledOrder.orderNumber);
-    }
+    await PaymentAttempt.updateMany(
+      { order: cancelledOrder._id, status: { $in: ['initiated', 'awaiting_verification'] } },
+      { $set: { status: 'cancelled' } },
+      { session },
+    );
+    await releaseOrderStockIdempotent(cancelledOrder, session, 'Stock released on order cancellation');
     await session.commitTransaction();
     logger.info('Order cancelled', { orderId, userId, updatedBy, paymentStatus });
     return cancelledOrder;
@@ -292,12 +440,170 @@ async function cancelOrder(userId, orderId, reason) {
   return _cancelOrder(orderId, reason, userId, userId);
 }
 
+async function changePaymentMethod(userId, orderId, nextMethod, clientIp = '') {
+  const Settings = require('../admin/settings.model');
+  const settings = await Settings.getSettings();
+  let order = await Order.findOne({ _id: orderId, user: userId, softDeleted: { $ne: true } });
+  if (!order) throw new AppError('Order not found.', StatusCodes.NOT_FOUND);
+  order = await expireSingleOrderIfDue(order);
+
+  if (!['awaiting_payment', 'pending'].includes(order.orderStatus) || ['paid', 'overpaid', 'cod_collected', 'awaiting_verification'].includes(order.paymentStatus)) {
+    throw new AppError('Payment method cannot be changed at this stage.', StatusCodes.CONFLICT);
+  }
+
+  if (nextMethod === 'cod') {
+    if (!settings.codEnabled) throw new AppError('Cash on delivery is currently unavailable.', StatusCodes.CONFLICT);
+    await checkCodAbuseAndLimits({ userId, phone: order.shippingAddress?.phone, clientIp, settings });
+    const nextOrderStatus = settings.codRequireAdvanceShipping ? 'awaiting_payment' : 'pending';
+    const nextPayStatus = settings.codRequireAdvanceShipping ? 'unpaid' : 'cod_pending';
+    const updated = await Order.findByIdAndUpdate(
+      order._id,
+      {
+        $set: {
+          paymentMethod: 'cod',
+          orderStatus: nextOrderStatus,
+          paymentStatus: nextPayStatus,
+          ...(settings.codRequireAdvanceShipping ? { codAdvanceRequiredAmount: order.pricing.shippingCharge } : { paymentExpiresAt: null }),
+        },
+        $push: { statusHistory: { status: nextOrderStatus, note: 'Customer switched payment method to COD', updatedBy: userId, updatedAt: new Date() } },
+      },
+      { returnDocument: 'after' },
+    );
+    await Payment.updateOne({ order: order._id }, { $set: { gateway: null, method: 'cod', paymentChannel: 'cod', paymentMethodLabel: 'Cash on Delivery', status: 'pending' } });
+    return updated;
+  }
+
+  if (!MANUAL_PAYMENT_METHODS.includes(nextMethod)) {
+    throw new AppError('Unsupported payment method.', StatusCodes.BAD_REQUEST);
+  }
+  const cfg = settings.manualPaymentMethods?.[nextMethod];
+  if (!cfg?.enabled || !cfg?.number) {
+    throw new AppError(`${nextMethod.toUpperCase()} is currently unavailable.`, StatusCodes.CONFLICT);
+  }
+
+  const windowHours = Number(settings.manualPaymentWindowHours || env.MANUAL_PAYMENT_WINDOW_HOURS || 24);
+  const updated = await Order.findByIdAndUpdate(
+    order._id,
+    {
+      $set: {
+        paymentMethod: nextMethod,
+        orderStatus: 'awaiting_payment',
+        paymentStatus: order.paymentStatus === 'partial' ? 'partial' : 'unpaid',
+        paymentExpiresAt: order.paymentExpiresAt || new Date(Date.now() + windowHours * 3600_000),
+      },
+      $push: { statusHistory: { status: 'awaiting_payment', note: `Customer switched payment method to ${nextMethod.toUpperCase()}`, updatedBy: userId, updatedAt: new Date() } },
+    },
+    { returnDocument: 'after' },
+  );
+  await Payment.updateOne(
+    { order: order._id },
+    { $set: { gateway: null, method: nextMethod, paymentChannel: 'mobile_banking', paymentMethodLabel: `${nextMethod.toUpperCase()}`, status: 'pending' } },
+  );
+  return updated;
+}
+
+async function softHideCustomerOrder(userId, orderId) {
+  let order = await Order.findOne({ _id: orderId, user: userId, softDeleted: { $ne: true } });
+  if (!order) throw new AppError('Order not found.', StatusCodes.NOT_FOUND);
+  order = await expireSingleOrderIfDue(order);
+
+  const neverPaid = ['unpaid', 'failed', 'rejected', 'pending'].includes(order.paymentStatus) && Number(order.receivedAmount || 0) === 0;
+  const hideable = ['cancelled', 'expired'].includes(order.orderStatus) || neverPaid;
+  if (!hideable) {
+    throw new AppError('Only cancelled, expired, or never-paid orders can be removed from your view.', StatusCodes.CONFLICT);
+  }
+  const updated = await Order.findByIdAndUpdate(
+    order._id,
+    { $set: { hiddenByCustomer: true } },
+    { returnDocument: 'after' },
+  ).lean();
+  return updated;
+}
+
+async function archiveOrder(orderId, adminId, archive = true) {
+  const updated = await Order.findOneAndUpdate(
+    { _id: orderId, softDeleted: { $ne: true } },
+    {
+      $set: archive
+        ? { isArchived: true, archivedAt: new Date(), archivedBy: adminId }
+        : { isArchived: false, archivedAt: null, archivedBy: null },
+    },
+    { returnDocument: 'after' },
+  ).lean();
+  if (!updated) throw new AppError('Order not found.', StatusCodes.NOT_FOUND);
+  await recordAuditLog({
+    actor: adminId,
+    actorRole: 'admin',
+    action: archive ? 'order.archived' : 'order.restored',
+    targetType: 'Order',
+    targetId: String(orderId),
+    note: `${archive ? 'Archived' : 'Restored'} ${updated.orderNumber}`,
+  });
+  return updated;
+}
+
+async function ownerPermanentDeleteOrder(orderId, ownerId, reason, reqMeta = {}) {
+  const cleanReason = String(reason || '').trim();
+  if (cleanReason.length < 5) {
+    throw new AppError('A deletion reason of at least 5 characters is required.', StatusCodes.BAD_REQUEST);
+  }
+
+  const session = await mongoose.startSession();
+  let deletedSnapshot;
+  try {
+    session.startTransaction();
+    const order = await Order.findOne({ _id: orderId, softDeleted: { $ne: true } }).session(session);
+    if (!order) throw new AppError('Order not found.', StatusCodes.NOT_FOUND);
+    if (isPermanentDeleteBlocked(order)) {
+      throw new AppError(
+        'Paid, collected, shipped, or delivered orders can never be deleted.',
+        StatusCodes.FORBIDDEN,
+      );
+    }
+
+    await releaseOrderStockIdempotent(order, session, 'Stock released before permanent order delete');
+    deletedSnapshot = {
+      orderNumber: order.orderNumber,
+      orderStatus: order.orderStatus,
+      paymentStatus: order.paymentStatus,
+      total: order.pricing?.total,
+    };
+
+    await PaymentAttempt.deleteMany({ order: order._id }, { session });
+    await Payment.deleteMany({ order: order._id }, { session });
+    await Order.deleteOne({ _id: order._id }, { session });
+    await session.commitTransaction();
+  } catch (err) {
+    if (session.inTransaction()) await session.abortTransaction();
+    throw err;
+  } finally {
+    await session.endSession();
+  }
+
+  await recordAuditLog({
+    actor: ownerId,
+    actorRole: 'owner',
+    action: 'order.owner_permanently_deleted',
+    targetType: 'Order',
+    targetId: String(orderId),
+    ip: reqMeta.ip || '',
+    userAgent: reqMeta.userAgent || '',
+    oldValueMasked: deletedSnapshot,
+    note: cleanReason,
+  });
+
+  return { deleted: true, orderId, ...deletedSnapshot };
+}
+
 async function getAdminOrders(query = {}) {
+  await expireDueOrdersBatch();
   const page = parseInt(query.page) || 1;
   const limit = Math.min(parseInt(query.limit) || 20, 100);
   const skip = getSkip(page, limit);
 
-  const filter = {};
+  const filter = { softDeleted: { $ne: true } };
+  if (query.archived === 'only') filter.isArchived = true;
+  else if (query.archived !== 'include') filter.isArchived = { $ne: true };
   if (query.status) filter.orderStatus = query.status;
   if (query.paymentStatus) filter.paymentStatus = query.paymentStatus;
   if (query.search) filter.orderNumber = { $regex: query.search, $options: 'i' };
@@ -321,16 +627,21 @@ async function updateOrderStatus(orderId, status, note, adminId) {
   const session = await mongoose.startSession();
   try {
     session.startTransaction();
-    const currentOrder = await Order.findById(orderId).session(session);
+    const currentOrder = await Order.findOne({ _id: orderId, softDeleted: { $ne: true } }).session(session);
     if (!currentOrder) throw new AppError('Order not found', StatusCodes.NOT_FOUND);
-    if (!ORDER_STATUS_TRANSITIONS[currentOrder.orderStatus]?.includes(status)) {
-      throw new AppError('Invalid order status transition: ' + currentOrder.orderStatus + ' -> ' + status, StatusCodes.BAD_REQUEST);
+    const transition = canTransitionOrderStatus(currentOrder.orderStatus, status, currentOrder);
+    if (!transition.allowed) {
+      throw new AppError(transition.reason, StatusCodes.BAD_REQUEST);
     }
 
     const now = new Date();
     const set = { orderStatus: status };
     if (status === 'delivered') {
-      if (currentOrder.paymentMethod === 'cod') set.paymentStatus = 'paid';
+      if (currentOrder.paymentMethod === 'cod') {
+        set.paymentStatus = 'cod_collected';
+        set.collectedAt = now;
+        set.collectedBy = adminId || null;
+      }
       set['shipping.deliveredAt'] = now;
       set.returnDeadline = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
     }
@@ -362,18 +673,25 @@ async function updateOrderStatus(orderId, status, note, adminId) {
 }
 
 async function getAdminOrderById(orderId) {
-  const order = await Order.findById(orderId)
+  let order = await Order.findOne({ _id: orderId, softDeleted: { $ne: true } })
     .populate('user', 'name email phone')
     .lean();
   if (!order) throw new AppError('Order not found', StatusCodes.NOT_FOUND);
-  return order;
+  order = await expireSingleOrderIfDue(order);
+  const [paymentAttempts, customerRisk] = await Promise.all([
+    PaymentAttempt.find({ order: order._id })
+      .sort({ createdAt: -1 })
+      .populate('verifiedBy', 'name email role')
+      .lean(),
+    computeCustomerRisk(order.user?._id || order.user, order.shippingAddress?.phone),
+  ]);
+  return { ...order, paymentAttempts, customerRisk };
 }
 
 async function generateInvoice(orderId) {
-  const order = await Order.findById(orderId).populate('user', 'name email phone').lean();
+  const order = await Order.findOne({ _id: orderId, softDeleted: { $ne: true } }).populate('user', 'name email phone').lean();
   if (!order) throw new AppError('Order not found', StatusCodes.NOT_FOUND);
 
-  // Lazy-load to avoid a circular dependency.
   const Settings = require('../admin/settings.model');
   const settings = await Settings.getSettings();
 
@@ -393,8 +711,9 @@ async function trackOrder(orderNumber, phone, email) {
   const notFound = () => new AppError('Order not found', StatusCodes.NOT_FOUND);
   if (!orderNumber || (!phone && !email)) throw notFound();
 
-  const order = await Order.findOne({ orderNumber }).populate('user', 'email').lean();
+  let order = await Order.findOne({ orderNumber, softDeleted: { $ne: true } }).populate('user', 'email').lean();
   if (!order) throw notFound();
+  order = await expireSingleOrderIfDue(order);
 
   const suppliedCredentials = [];
   if (phone) {
@@ -426,7 +745,7 @@ async function trackOrder(orderNumber, phone, email) {
 }
 
 async function getUnseenOrdersCount() {
-  const unseenCount = await Order.countDocuments({ isSeen: false });
+  const unseenCount = await Order.countDocuments({ isSeen: false, softDeleted: { $ne: true } });
   return { unseenCount };
 }
 
@@ -445,7 +764,7 @@ async function markOrderAsSeen(orderId, adminId) {
       updatedOrder = await Order.findById(orderId).lean();
     }
   }
-  const unseenCount = await Order.countDocuments({ isSeen: false });
+  const unseenCount = await Order.countDocuments({ isSeen: false, softDeleted: { $ne: true } });
   return { order: updatedOrder, unseenCount };
 }
 
@@ -463,6 +782,10 @@ module.exports = {
   getOrders,
   getOrderById,
   cancelOrder,
+  changePaymentMethod,
+  softHideCustomerOrder,
+  archiveOrder,
+  ownerPermanentDeleteOrder,
   getAdminOrders,
   getAdminOrderById,
   updateOrderStatus,

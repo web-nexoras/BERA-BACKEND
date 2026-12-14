@@ -28,7 +28,7 @@ const userSchema = new mongoose.Schema(
     },
     authProvider: { type: String, enum: ["local", "google"], default: "local" },
     googleId: { type: String, default: null, index: true },
-    role: { type: String, enum: ["customer", "admin"], default: "customer" },
+    role: { type: String, enum: ["customer", "staff", "admin", "owner"], default: "customer" },
 
     isEmailVerified: { type: Boolean, default: false },
     isBlocked: { type: Boolean, default: false },
@@ -36,6 +36,16 @@ const userSchema = new mongoose.Schema(
     avatarPublicId: { type: String, default: null, select: false },
     phone: { type: String, default: null },
     bio: { type: String, trim: true, maxlength: 500, default: '' },
+
+    // Two-factor authentication (recommended for Owner accounts) and payment-settings lock state.
+    totpEnabled: { type: Boolean, default: false },
+    totpSecretEncrypted: { type: String, default: null, select: false },
+    totpVerifiedAt: { type: Date, default: null },
+    paymentSettingsLocked: { type: Boolean, default: false },
+    paymentSettingsLockedAt: { type: Date, default: null },
+    paymentSettingsLockReason: { type: String, trim: true, default: null },
+    failedPasswordAttempts: { type: Number, default: 0, select: false },
+    passwordActionLockedUntil: { type: Date, default: null, select: false },
 
     // Exclude tokens from responses.
     emailVerificationToken: { type: String, select: false },
@@ -56,6 +66,9 @@ const userSchema = new mongoose.Schema(
         delete ret.emailVerificationTokenExpires;
         delete ret.passwordResetToken;
         delete ret.passwordResetTokenExpires;
+        delete ret.totpSecretEncrypted;
+        delete ret.failedPasswordAttempts;
+        delete ret.passwordActionLockedUntil;
         delete ret.__v;
         return ret;
       },

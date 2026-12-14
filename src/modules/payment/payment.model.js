@@ -1,6 +1,7 @@
 "use strict";
 
 const mongoose = require("mongoose");
+const { PAYMENT_METHODS } = require("../../constants/orderStateMachine");
 const { Schema } = mongoose;
 
 const maskedCardSchema = new Schema(
@@ -21,12 +22,12 @@ const paymentSchema = new Schema(
     user: { type: Schema.Types.ObjectId, ref: "User" },
     transactionId: { type: String, trim: true }, // SSLCommerz tran_id or COD reference
     valId: { type: String, trim: true },
-    gateway: { type: String, default: "sslcommerz", trim: true },
+    gateway: { type: String, default: null, trim: true },
     method: {
       type: String,
       enum: {
-        values: ["cod", "sslcommerz"],
-        message: 'Payment method must be "cod" or "sslcommerz"',
+        values: PAYMENT_METHODS,
+        message: "Invalid payment method",
       },
       required: [true, "Payment method is required"],
     },

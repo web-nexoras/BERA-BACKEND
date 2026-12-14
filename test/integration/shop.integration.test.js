@@ -22,6 +22,7 @@ process.env.REDIS_PORT = '1';
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const { Writable } = require('node:stream');
 const { before, beforeEach, after, test } = require('node:test');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
@@ -29,6 +30,28 @@ const axios = require('axios');
 const nodemailer = require('nodemailer');
 const request = require('supertest');
 const { MongoMemoryReplSet } = require('mongodb-memory-server');
+const cloudinaryConfig = require('../../src/config/cloudinary');
+
+const uploadedImages = [];
+cloudinaryConfig.cloudinary.uploader.upload_stream = (options, cb) => {
+  const chunks = [];
+  return new Writable({
+    write(chunk, _enc, next) {
+      chunks.push(chunk);
+      next();
+    },
+    final(next) {
+      const id = `${options.folder || 'uploads'}/${options.public_id || `mock-${uploadedImages.length + 1}`}`;
+      uploadedImages.push({ id, buffer: Buffer.concat(chunks) });
+      cb(null, {
+        secure_url: `https://res.cloudinary.com/test-cloud/image/upload/${id}.png`,
+        public_id: id,
+      });
+      next();
+    },
+  });
+};
+cloudinaryConfig.cloudinary.uploader.destroy = async () => ({ result: 'ok' });
 
 const sentEmails = [];
 let shouldFailEmailSend = false;
@@ -93,6 +116,8 @@ beforeEach(async () => {
     User.deleteMany({}), Category.deleteMany({}), Product.deleteMany({}), ProductVariant.deleteMany({}),
     Cart.deleteMany({}), Order.deleteMany({}), Payment.deleteMany({}), Coupon.deleteMany({}),
     Wishlist.deleteMany({}), InventoryLog.deleteMany({}), Settings.deleteMany({}),
+    mongoose.connection.collection('pendingpaymentchanges').deleteMany({}),
+    mongoose.connection.collection('counters').deleteMany({}),
   ]);
   settingsService.invalidateSettingsCache();
   validationPayload = null;
@@ -146,67 +171,98 @@ function signedIpn({ tranId, valId, amount }) {
   return data;
 }
 
-test('checkout creates COD and SSLCommerz orders with mocked gateway HTTP', async () => {
-  const user = await makeUser();
-  const { product, variant } = await makeCatalog({ price: 100, stock: 10 });
-  await putCart({ user, product, variant, quantity: 2 });
-  const cod = await checkoutAs(user, 'cod');
-  assert.equal(cod.status, 201, JSON.stringify(cod.body));
-  assert.equal(cod.body.data.order.paymentMethod, 'cod');
-  assert.equal(cod.body.data.order.orderStatus, 'confirmed');
-  assert.equal((await ProductVariant.findById(variant._id)).stock, 8);
+async function enableSslcommerzInSettings() {
+  await Settings.findOneAndUpdate({}, { $set: { sslcommerzEnabled: true } }, { upsert: true });
+  settingsService.invalidateSettingsCache();
+}
 
-  await putCart({ user, product, variant });
-  const online = await checkoutAs(user, 'sslcommerz');
-  assert.equal(online.status, 201, JSON.stringify(online.body));
-  assert.equal(online.body.data.order.paymentMethod, 'sslcommerz');
-  assert.equal(online.body.data.paymentUrl, 'https://gateway.test/session');
-  assert.match(online.body.data.payment.transactionId, /^NF-/);
-  assert.equal((await ProductVariant.findById(variant._id)).stock, 7);
+test('checkout creates COD and SSLCommerz orders when gateway flag is explicitly enabled', async () => {
+  const prevSsl = env.PAYMENT_SSLCOMMERZ_ENABLED;
+  env.PAYMENT_SSLCOMMERZ_ENABLED = true;
+  await enableSslcommerzInSettings();
+  try {
+    const user = await makeUser();
+    const { product, variant } = await makeCatalog({ price: 100, stock: 10 });
+    await putCart({ user, product, variant, quantity: 2 });
+    const cod = await checkoutAs(user, 'cod');
+    assert.equal(cod.status, 201, JSON.stringify(cod.body));
+    assert.equal(cod.body.data.order.paymentMethod, 'cod');
+    assert.equal(cod.body.data.order.orderStatus, 'pending');
+    assert.equal(cod.body.data.order.paymentStatus, 'cod_pending');
+    assert.match(cod.body.data.order.orderNumber, /^BERA-\d{6}-\d{4,}$/);
+    assert.equal(cod.body.data.payment.gateway, null);
+    assert.equal((await ProductVariant.findById(variant._id)).stock, 8);
+
+    await putCart({ user, product, variant });
+    const online = await checkoutAs(user, 'sslcommerz');
+    assert.equal(online.status, 201, JSON.stringify(online.body));
+    assert.equal(online.body.data.order.paymentMethod, 'sslcommerz');
+    assert.equal(online.body.data.order.orderStatus, 'awaiting_payment');
+    assert.equal(online.body.data.paymentUrl, 'https://gateway.test/session');
+    assert.match(online.body.data.payment.transactionId, /^NF-/);
+    assert.equal((await ProductVariant.findById(variant._id)).stock, 7);
+  } finally {
+    env.PAYMENT_SSLCOMMERZ_ENABLED = prevSsl;
+  }
 });
 
 test('payment callback rejects a val_id replay against another transaction', async () => {
-  const user = await makeUser();
-  const { product, variant } = await makeCatalog({ price: 50, stock: 10 });
-  await putCart({ user, product, variant });
-  const firstResponse = await checkoutAs(user, 'sslcommerz');
-  assert.equal(firstResponse.status, 201, JSON.stringify(firstResponse.body));
-  const firstPayment = await Payment.findOne({ order: firstResponse.body.data.order._id });
-  await putCart({ user, product, variant });
-  const secondResponse = await checkoutAs(user, 'sslcommerz');
-  assert.equal(secondResponse.status, 201, JSON.stringify(secondResponse.body));
-  const secondPayment = await Payment.findOne({ order: secondResponse.body.data.order._id });
+  const prevSsl = env.PAYMENT_SSLCOMMERZ_ENABLED;
+  env.PAYMENT_SSLCOMMERZ_ENABLED = true;
+  await enableSslcommerzInSettings();
+  try {
+    const user = await makeUser();
+    const user2 = await makeUser();
+    const { product, variant } = await makeCatalog({ price: 50, stock: 10 });
+    await putCart({ user, product, variant });
+    const firstResponse = await checkoutAs(user, 'sslcommerz');
+    assert.equal(firstResponse.status, 201, JSON.stringify(firstResponse.body));
+    const firstPayment = await Payment.findOne({ order: firstResponse.body.data.order._id });
+    await putCart({ user: user2, product, variant });
+    const secondResponse = await checkoutAs(user2, 'sslcommerz');
+    assert.equal(secondResponse.status, 201, JSON.stringify(secondResponse.body));
+    const secondPayment = await Payment.findOne({ order: secondResponse.body.data.order._id });
 
-  validationPayload = { status: 'VALID', tran_id: firstPayment.transactionId, amount: firstPayment.amount.toFixed(2), currency_type: 'BDT' };
-  const first = await paymentService.verifySSLCommerzPayment(signedIpn({ tranId: firstPayment.transactionId, valId: 'REPLAY-VAL-1', amount: firstPayment.amount }));
-  assert.equal(first.ok, true);
-  validationPayload = { status: 'VALID', tran_id: secondPayment.transactionId, amount: secondPayment.amount.toFixed(2), currency_type: 'BDT' };
-  const second = await paymentService.verifySSLCommerzPayment(signedIpn({ tranId: secondPayment.transactionId, valId: 'REPLAY-VAL-1', amount: secondPayment.amount }));
-  assert.equal(second.ok, false);
-  assert.equal(second.reason, 'val_id_already_used');
-  assert.equal((await Payment.findById(secondPayment._id)).status, 'pending');
-  assert.equal((await Order.findById(secondResponse.body.data.order._id)).paymentStatus, 'pending');
+    validationPayload = { status: 'VALID', tran_id: firstPayment.transactionId, amount: firstPayment.amount.toFixed(2), currency_type: 'BDT' };
+    const first = await paymentService.verifySSLCommerzPayment(signedIpn({ tranId: firstPayment.transactionId, valId: 'REPLAY-VAL-1', amount: firstPayment.amount }));
+    assert.equal(first.ok, true);
+    validationPayload = { status: 'VALID', tran_id: secondPayment.transactionId, amount: secondPayment.amount.toFixed(2), currency_type: 'BDT' };
+    const second = await paymentService.verifySSLCommerzPayment(signedIpn({ tranId: secondPayment.transactionId, valId: 'REPLAY-VAL-1', amount: secondPayment.amount }));
+    assert.equal(second.ok, false);
+    assert.equal(second.reason, 'val_id_already_used');
+    assert.equal((await Payment.findById(secondPayment._id)).status, 'pending');
+    assert.equal((await Order.findById(secondResponse.body.data.order._id)).paymentStatus, 'unpaid');
+  } finally {
+    env.PAYMENT_SSLCOMMERZ_ENABLED = prevSsl;
+  }
 });
 
 test('failed SSLCommerz payment cleanup releases reserved stock', async () => {
-  const user = await makeUser();
-  const { product, variant } = await makeCatalog({ price: 80, stock: 5 });
-  await putCart({ user, product, variant, quantity: 2 });
-  const response = await checkoutAs(user, 'sslcommerz');
-  assert.equal(response.status, 201, JSON.stringify(response.body));
-  const orderId = response.body.data.order._id;
-  const payment = await Payment.findOne({ order: orderId });
-  assert.equal((await ProductVariant.findById(variant._id)).stock, 3);
-  const failResult = await paymentService.handleSSLCommerzFail({ tran_id: payment.transactionId });
-  assert.equal(failResult.ok, false);
-  await Order.collection.updateOne({ _id: new mongoose.Types.ObjectId(orderId) }, { $set: { createdAt: new Date(Date.now() - 60 * 60 * 1000) } });
-  const expiredOrder = await Order.findOne({ _id: orderId, orderStatus: 'pending', paymentMethod: 'sslcommerz', paymentStatus: { $in: ['pending', 'failed'] }, createdAt: { $lt: new Date(Date.now() - env.UNPAID_ORDER_CANCEL_MINUTES * 60 * 1000) } });
-  assert.ok(expiredOrder, `Expected failed order to match cleanup filter: ${JSON.stringify(await Order.findById(orderId).lean())}`);
-  await runOrderCleanup();
-  assert.equal((await ProductVariant.findById(variant._id)).stock, 5);
-  assert.equal((await Order.findById(orderId)).orderStatus, 'cancelled');
-  assert.equal((await Payment.findById(payment._id)).status, 'failed');
-  assert.equal(await InventoryLog.countDocuments({ reference: failResult.order.orderNumber, type: 'return', quantity: 2 }), 1);
+  const prevSsl = env.PAYMENT_SSLCOMMERZ_ENABLED;
+  env.PAYMENT_SSLCOMMERZ_ENABLED = true;
+  await enableSslcommerzInSettings();
+  try {
+    const user = await makeUser();
+    const { product, variant } = await makeCatalog({ price: 80, stock: 5 });
+    await putCart({ user, product, variant, quantity: 2 });
+    const response = await checkoutAs(user, 'sslcommerz');
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+    const orderId = response.body.data.order._id;
+    const payment = await Payment.findOne({ order: orderId });
+    assert.equal((await ProductVariant.findById(variant._id)).stock, 3);
+    const failResult = await paymentService.handleSSLCommerzFail({ tran_id: payment.transactionId });
+    assert.equal(failResult.ok, false);
+    await Order.collection.updateOne({ _id: new mongoose.Types.ObjectId(orderId) }, { $set: { createdAt: new Date(Date.now() - 60 * 60 * 1000) } });
+    const expiredOrder = await Order.findOne({ _id: orderId, orderStatus: { $in: ['awaiting_payment', 'pending'] }, paymentMethod: 'sslcommerz', paymentStatus: { $in: ['unpaid', 'pending', 'failed'] }, createdAt: { $lt: new Date(Date.now() - env.UNPAID_ORDER_CANCEL_MINUTES * 60 * 1000) } });
+    assert.ok(expiredOrder, `Expected failed order to match cleanup filter: ${JSON.stringify(await Order.findById(orderId).lean())}`);
+    await runOrderCleanup();
+    assert.equal((await ProductVariant.findById(variant._id)).stock, 5);
+    assert.equal((await Order.findById(orderId)).orderStatus, 'cancelled');
+    assert.equal((await Payment.findById(payment._id)).status, 'failed');
+    assert.equal(await InventoryLog.countDocuments({ reference: failResult.order.orderNumber, type: 'return', quantity: 2 }), 1);
+  } finally {
+    env.PAYMENT_SSLCOMMERZ_ENABLED = prevSsl;
+  }
 });
 
 test('coupon per-user usage limit prevents a repeated checkout', async () => {
@@ -238,7 +294,7 @@ test('guest order tracking verifies phone and returns only the minimal payload',
   assert.equal(wrong.body.message, 'Order not found');
   const tracked = await request(app).get('/api/v1/orders/track').query({ orderNumber: order.orderNumber, phone: '+8801712345678' });
   assert.equal(tracked.status, 200, JSON.stringify(tracked.body));
-  assert.equal(tracked.body.data.status, 'confirmed');
+  assert.equal(tracked.body.data.status, 'pending');
   assert.equal(tracked.body.data.phone, '017****5678');
   assert.ok(Array.isArray(tracked.body.data.items));
   assert.equal(Object.hasOwn(tracked.body.data, 'shippingAddress'), false);
@@ -471,6 +527,9 @@ test('Google OAuth provider status, authorization redirect, callback, token exch
 });
 
 test('SSLCommerz retry initiation and POST/GET callbacks preserve frontend origin and orderId', async () => {
+  const prevSsl = env.PAYMENT_SSLCOMMERZ_ENABLED;
+  env.PAYMENT_SSLCOMMERZ_ENABLED = true;
+  await enableSslcommerzInSettings();
   const user = await makeUser();
   const { product, variant } = await makeCatalog({ price: 250, stock: 8 });
   await putCart({ user, product, variant, quantity: 2 });
@@ -546,11 +605,16 @@ test('SSLCommerz retry initiation and POST/GET callbacks preserve frontend origi
     assert.equal(updatedOrder.orderStatus, 'confirmed');
   } finally {
     axios.post = prevPost;
+    env.PAYMENT_SSLCOMMERZ_ENABLED = prevSsl;
   }
 });
 
 test('payment security rejects raw card data, verifies IPN webhook (valid/forged/wrong-amount/replay), and stores only masked data', async () => {
-  const user = await makeUser();
+  const prevSsl = env.PAYMENT_SSLCOMMERZ_ENABLED;
+  env.PAYMENT_SSLCOMMERZ_ENABLED = true;
+  await enableSslcommerzInSettings();
+  try {
+    const user = await makeUser();
   const { product, variant } = await makeCatalog({ price: 500, stock: 10 });
   await putCart({ user, product, variant, quantity: 2 });
 
@@ -598,7 +662,7 @@ test('payment security rejects raw card data, verifies IPN webhook (valid/forged
   assert.equal(forgedIpn.status, 200);
   assert.equal(forgedIpn.body.data.verified, false);
   assert.equal(forgedIpn.body.data.reason, 'invalid_ipn_hash');
-  assert.equal((await Order.findById(orderId)).paymentStatus, 'pending');
+  assert.equal((await Order.findById(orderId)).paymentStatus, 'unpaid');
 
   // Re-initiate idempotency check (same key reuses existing session URL).
   const firstInit = await request(app)
@@ -677,6 +741,9 @@ test('payment security rejects raw card data, verifies IPN webhook (valid/forged
   assert.equal(replaySameIpn.status, 200);
   assert.equal(replaySameIpn.body.data.verified, true);
   assert.equal(replaySameIpn.body.data.reason, 'already_completed');
+  } finally {
+    env.PAYMENT_SSLCOMMERZ_ENABLED = prevSsl;
+  }
 });
 
 test('admin unseen-order count, mark-seen, mark-all-seen, shared visibility across admins, and role permissions', async () => {
@@ -744,4 +811,657 @@ test('admin unseen-order count, mark-seen, mark-all-seen, shared visibility acro
 
   const countAfterAll = await request(app).get('/api/admin/orders/unseen-count').set('Authorization', bearer(admin1));
   assert.equal(countAfterAll.body.data.unseenCount, 0);
+});
+
+test('Phase 1: SSLCommerz disabled by default (404), BERA-YYMMDD-0001 concurrency, shared state machine, and AuditLog immutability', async () => {
+  assert.equal(env.PAYMENT_SSLCOMMERZ_ENABLED, false);
+
+  const configRes = await request(app).get('/api/v1/payments/config');
+  assert.equal(configRes.status, 200);
+  assert.equal(configRes.body.data.sslcommerzEnabled, false);
+  assert.equal(configRes.body.data.gateway, null);
+
+  const customer = await makeUser('customer');
+  const { product, variant } = await makeCatalog({ price: 450, stock: 20 });
+  await putCart({ user: customer, product, variant, quantity: 1 });
+
+  const sslCheckout = await checkoutAs(customer, 'sslcommerz');
+  assert.equal(sslCheckout.status, 404);
+
+  const fakeId = new mongoose.Types.ObjectId();
+  for (const [method, pathUrl] of [
+    ['post', '/api/v1/payments/initiate'],
+    ['get', '/api/v1/payments/sslcommerz/success'],
+    ['post', '/api/v1/payments/sslcommerz/fail'],
+    ['get', '/api/v1/payments/sslcommerz/cancel'],
+    ['post', '/api/v1/payments/sslcommerz/ipn'],
+  ]) {
+    const res = await request(app)[method](pathUrl).set('Authorization', bearer(customer)).send({ orderId: fakeId });
+    assert.equal(res.status, 404, `Expected 404 on ${method.toUpperCase()} ${pathUrl}, got ${res.status}`);
+  }
+
+  // Concurrent COD checkouts produce distinct sequential BERA-YYMMDD-000N numbers and gateway: null
+  const u2 = await makeUser('customer');
+  await putCart({ user: u2, product, variant, quantity: 1 });
+  const [c1, c2] = await Promise.all([checkoutAs(customer, 'cod'), checkoutAs(u2, 'cod')]);
+  assert.equal(c1.status, 201);
+  assert.equal(c2.status, 201);
+  assert.match(c1.body.data.order.orderNumber, /^BERA-\d{6}-\d{4}$/);
+  assert.match(c2.body.data.order.orderNumber, /^BERA-\d{6}-\d{4}$/);
+  assert.notEqual(c1.body.data.order.orderNumber, c2.body.data.order.orderNumber);
+  assert.equal(c1.body.data.payment.gateway, null);
+
+  // Shared state machine rejects unverified prepaid shipping & invalid jumps
+  const { canTransitionOrderStatus } = require('../../src/constants/orderStateMachine');
+  assert.equal(
+    canTransitionOrderStatus('awaiting_payment', 'shipped', { paymentMethod: 'bkash', paymentStatus: 'awaiting_verification' }).allowed,
+    false,
+  );
+  assert.equal(
+    canTransitionOrderStatus('confirmed', 'shipped', { paymentMethod: 'bkash', paymentStatus: 'awaiting_verification' }).allowed,
+    false,
+  );
+  assert.equal(
+    canTransitionOrderStatus('pending', 'confirmed', { paymentMethod: 'cod', paymentStatus: 'cod_pending' }).allowed,
+    true,
+  );
+
+  // AuditLog is append-only/immutable
+  const AuditLog = require('../../src/modules/audit/auditLog.model');
+  const { recordAuditLog } = require('../../src/modules/audit/auditLog.service');
+  const entry = await recordAuditLog({
+    actor: customer,
+    action: 'phase1.test',
+    targetType: 'Order',
+    targetId: c1.body.data.order._id,
+  });
+  assert.ok(entry?._id);
+  await assert.rejects(() => AuditLog.updateOne({ _id: entry._id }, { $set: { note: 'tampered' } }), /immutable/i);
+  await assert.rejects(() => AuditLog.deleteOne({ _id: entry._id }), /immutable/i);
+});
+
+test('Phase 2: Owner-only hardened payment settings, password lockout, email confirm/revoke, QR sanitization, 2FA & shipping snapshot', async () => {
+  const owner = await makeUser('owner');
+  const admin = await makeUser('admin');
+  const customer = await makeUser('customer');
+  const AuditLog = require('../../src/modules/audit/auditLog.model');
+  const PendingPaymentChange = require('../../src/modules/admin/pendingPaymentChange.model');
+  const sharp = require('sharp');
+  const totpUtil = require('../../src/utils/totp');
+
+  // Empty state before configuration: public payment config has no manual methods yet.
+  const initialPub = await request(app).get('/api/v1/payments/config');
+  assert.equal(initialPub.status, 200);
+  assert.deepEqual(initialPub.body.data.manualMethods, []);
+  assert.equal(initialPub.body.data.deliveryChargeInsideDhaka, 80);
+  assert.equal(initialPub.body.data.deliveryChargeOutsideDhaka, 150);
+
+  // Admin and customer cannot modify Owner payment settings.
+  const adminAttempt = await request(app)
+    .post('/api/v1/admin/payment-settings/bkash')
+    .set('Authorization', bearer(admin))
+    .send({ number: '01712345678', currentPassword: 'Password123!', enabled: true });
+  assert.equal(adminAttempt.status, 403);
+
+  const custAttempt = await request(app)
+    .post('/api/v1/admin/payment-settings/bkash')
+    .set('Authorization', bearer(customer))
+    .send({ number: '01712345678', currentPassword: 'Password123!', enabled: true });
+  assert.equal(custAttempt.status, 403);
+
+  // Reject SVG disguised as PNG QR, wrong magic bytes, and oversize >2MB files.
+  const svgRes = await request(app)
+    .post('/api/v1/admin/payment-settings/bkash')
+    .set('Authorization', bearer(owner))
+    .field('number', '01712345678')
+    .field('currentPassword', 'Password123!')
+    .field('enabled', 'true')
+    .attach('qrImage', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'), {
+      filename: 'qr.png',
+      contentType: 'image/png',
+    });
+  assert.equal(svgRes.status, 400);
+  assert.match(svgRes.body.message, /Invalid image format|SVG/i);
+
+  const hugePng = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]), Buffer.alloc(2 * 1024 * 1024 + 100)]);
+  const hugeRes = await request(app)
+    .post('/api/v1/admin/payment-settings/bkash')
+    .set('Authorization', bearer(owner))
+    .field('number', '01712345678')
+    .field('currentPassword', 'Password123!')
+    .attach('qrImage', hugePng, { filename: 'huge.png', contentType: 'image/png' });
+  assert.equal(hugeRes.status, 400);
+
+  // Number format validation: bad bKash rejected; 12-digit Rocket accepted.
+  const badNum = await request(app)
+    .post('/api/v1/admin/payment-settings/bkash')
+    .set('Authorization', bearer(owner))
+    .send({ number: '01200000000', currentPassword: 'Password123!', enabled: true });
+  assert.equal(badNum.status, 400);
+
+  // Wrong password 5 times locks payment-settings password actions (test on a second owner so primary stays unlocked).
+  const bruteOwner = await makeUser('owner');
+  for (let i = 0; i < 4; i += 1) {
+    const r = await request(app)
+      .post('/api/v1/admin/payment-settings/bkash')
+      .set('Authorization', bearer(bruteOwner))
+      .send({ number: '01712345678', currentPassword: 'WrongPassword!' });
+    assert.equal(r.status, 401);
+  }
+  const fifth = await request(app)
+    .post('/api/v1/admin/payment-settings/bkash')
+    .set('Authorization', bearer(bruteOwner))
+    .send({ number: '01712345678', currentPassword: 'WrongPassword!' });
+  assert.equal(fifth.status, 429);
+
+  // Valid PNG QR + escaped instructions + valid bKash change stays PENDING until email confirm link clicked.
+  const validPng = await sharp({ create: { width: 32, height: 32, channels: 3, background: { r: 128, g: 0, b: 0 } } })
+    .png()
+    .toBuffer();
+  sentEmails.length = 0;
+  const reqRes = await request(app)
+    .post('/api/v1/admin/payment-settings/bkash')
+    .set('Authorization', bearer(owner))
+    .field('number', '+880 1712-345678')
+    .field('accountType', 'Merchant')
+    .field('instructionsEn', 'Send exact amount <script>alert(1)</script>')
+    .field('enabled', 'true')
+    .field('currentPassword', 'Password123!')
+    .attach('qrImage', validPng, { filename: 'bkash-qr.png', contentType: 'image/png' });
+  assert.equal(reqRes.status, 200, JSON.stringify(reqRes.body));
+  const confirmToken = reqRes.body.data.confirmToken;
+  assert.ok(confirmToken);
+
+  // Still NOT live for customers before clicking confirm!
+  const beforeConfirmPub = await request(app).get('/api/v1/payments/config');
+  assert.deepEqual(beforeConfirmPub.body.data.manualMethods, []);
+  assert.ok(sentEmails.length >= 2); // Confirm email + alert email to owners
+
+  // Confirm token applies change & logs immutable AuditLog; replay fails cleanly.
+  const confirmRes = await request(app).post('/api/v1/admin/payment-settings/confirm').send({ token: confirmToken });
+  assert.equal(confirmRes.status, 200, JSON.stringify(confirmRes.body));
+
+  const replayRes = await request(app).post('/api/v1/admin/payment-settings/confirm').send({ token: confirmToken });
+  assert.equal(replayRes.status, 410);
+
+  const afterConfirmPub = await request(app).get('/api/v1/payments/config');
+  assert.equal(afterConfirmPub.body.data.manualMethods.length, 1);
+  assert.equal(afterConfirmPub.body.data.manualMethods[0].number, '01712345678');
+  assert.equal(afterConfirmPub.body.data.manualMethods[0].accountType, 'Merchant');
+  assert.equal(afterConfirmPub.body.data.manualMethods[0].instructionsEn.includes('<script>'), false);
+
+  // Admin gets masked numbers, Owner sees unmasked + lastChangedBy metadata.
+  const adminView = await request(app).get('/api/v1/admin/settings').set('Authorization', bearer(admin));
+  assert.equal(adminView.body.data.manualPaymentMethods.bkash.number, '017****678');
+  const ownerView = await request(app).get('/api/v1/admin/settings').set('Authorization', bearer(owner));
+  assert.equal(ownerView.body.data.manualPaymentMethods.bkash.number, '01712345678');
+  assert.ok(ownerView.body.data.paymentSettingsMeta.lastChangedAt);
+
+  // Expired token check (30 min expiry).
+  const reqExp = await request(app)
+    .post('/api/v1/admin/payment-settings/rocket')
+    .set('Authorization', bearer(owner))
+    .send({ number: '017123456789', accountType: 'Personal', enabled: true, currentPassword: 'Password123!' });
+  assert.equal(reqExp.status, 200);
+  await PendingPaymentChange.updateOne(
+    { _id: reqExp.body.data.pendingChange._id },
+    { $set: { expiresAt: new Date(Date.now() - 1000) } },
+  );
+  const expConfirm = await request(app).post('/api/v1/admin/payment-settings/confirm').send({ token: reqExp.body.data.confirmToken });
+  assert.equal(expConfirm.status, 410);
+
+  // Request change -> "This wasn't me" revokes pending change and locks payment settings.
+  const reqRevoke = await request(app)
+    .post('/api/v1/admin/payment-settings/nagad')
+    .set('Authorization', bearer(owner))
+    .send({ number: '01812345678', accountType: 'Personal', enabled: true, currentPassword: 'Password123!' });
+  assert.equal(reqRevoke.status, 200);
+  const revokeRes = await request(app).post('/api/v1/admin/payment-settings/revoke').send({ token: reqRevoke.body.data.revokeToken });
+  assert.equal(revokeRes.status, 200);
+  assert.equal(revokeRes.body.data.locked, true);
+
+  const lockedAttempt = await request(app)
+    .post('/api/v1/admin/payment-settings/bkash')
+    .set('Authorization', bearer(owner))
+    .send({ number: '01799999999', currentPassword: 'Password123!' });
+  assert.equal(lockedAttempt.status, 403);
+  assert.ok((await AuditLog.countDocuments({ action: 'payment_setting.revoked_and_locked' })) >= 1);
+
+  // Owner TOTP 2FA setup -> enable -> verify status -> disable.
+  const totpSetup = await request(app).post('/api/v1/auth/2fa/setup').set('Authorization', bearer(owner));
+  assert.equal(totpSetup.status, 200);
+  const totpSecret = totpSetup.body.data.secretBase32;
+  const code = totpUtil.generateHotp(totpSecret, Math.floor(Date.now() / 1000 / 30));
+  const totpEnable = await request(app)
+    .post('/api/v1/auth/2fa/enable')
+    .set('Authorization', bearer(owner))
+    .send({ secret: totpSecret, code, currentPassword: 'Password123!' });
+  assert.equal(totpEnable.status, 200);
+  assert.equal(totpEnable.body.data.totpEnabled, true);
+
+  // Shipping rule: Dhaka 80 vs outside Dhaka 150, admin rate changes affect ONLY new orders.
+  const { product, variant } = await makeCatalog({ price: 500, stock: 10 });
+  await putCart({ user: customer, product, variant, quantity: 1 });
+  const dhakaOrder = await request(app)
+    .post('/api/v1/orders/checkout')
+    .set('Authorization', bearer(customer))
+    .send({
+      ...checkoutBody('cod'),
+      shippingAddress: { ...checkoutBody('cod').shippingAddress, district: 'Dhaka', area: 'Banani' },
+    });
+  assert.equal(dhakaOrder.status, 201);
+  assert.equal(dhakaOrder.body.data.order.pricing.shippingCharge, 80);
+  assert.equal(dhakaOrder.body.data.order.pricing.total, 580);
+
+  await putCart({ user: customer, product, variant, quantity: 1 });
+  const sylhetOrder = await request(app)
+    .post('/api/v1/orders/checkout')
+    .set('Authorization', bearer(customer))
+    .send({
+      ...checkoutBody('cod'),
+      shippingAddress: { ...checkoutBody('cod').shippingAddress, city: 'Sylhet', district: 'Sylhet', division: 'Sylhet' },
+    });
+  assert.equal(sylhetOrder.status, 201);
+  assert.equal(sylhetOrder.body.data.order.pricing.shippingCharge, 150);
+  assert.equal(sylhetOrder.body.data.order.pricing.total, 650);
+
+  await request(app)
+    .put('/api/v1/admin/settings')
+    .set('Authorization', bearer(admin))
+    .send({ deliveryChargeInsideDhaka: 110, deliveryChargeOutsideDhaka: 220, insideDhakaDistricts: ['Dhaka', 'Gazipur'] });
+
+  await putCart({ user: customer, product, variant, quantity: 1 });
+  const gazipurOrder = await request(app)
+    .post('/api/v1/orders/checkout')
+    .set('Authorization', bearer(customer))
+    .send({
+      ...checkoutBody('cod'),
+      shippingAddress: { ...checkoutBody('cod').shippingAddress, district: 'Gazipur' },
+    });
+  assert.equal(gazipurOrder.status, 201);
+  assert.equal(gazipurOrder.body.data.order.pricing.shippingCharge, 110);
+  // Existing Dhaka order snapshot stays 80 BDT.
+  assert.equal((await Order.findById(dhakaOrder.body.data.order._id)).pricing.shippingCharge, 80);
+});
+
+test('Phase 3 & 4: Price tamper protection, last-unit concurrency, manual TrxID verify matrix, COD protection, expiry job & Owner delete', async () => {
+  const owner = await makeUser('owner');
+  const admin = await makeUser('admin');
+  const customer = await makeUser('customer');
+  const customer2 = await makeUser('customer');
+  const sharp = require('sharp');
+  const Counter = require('../../src/models/counter.model');
+  const PaymentAttempt = require('../../src/modules/payment/paymentAttempt.model');
+  const AuditLog = require('../../src/modules/audit/auditLog.model');
+
+  // Enable bKash payment method cleanly in DB
+  await Settings.findOneAndUpdate(
+    {},
+    {
+      $set: {
+        codEnabled: true,
+        deliveryChargeInsideDhaka: 80,
+        deliveryChargeOutsideDhaka: 150,
+        codMaxPerPhonePerDay: 2,
+        manualPaymentMethods: {
+          bkash: {
+            number: '01712345678',
+            accountType: 'Personal',
+            instructionsEn: 'Send Money',
+            instructionsBn: 'টাকা পাঠান',
+            enabled: true,
+          },
+          nagad: { number: '01812345678', accountType: 'Personal', enabled: true },
+          rocket: { number: '', accountType: 'Personal', enabled: false },
+        },
+      },
+    },
+    { upsert: true },
+  );
+  settingsService.invalidateSettingsCache();
+
+  // 1. Server-side price & shipping tamper resistance + checkout idempotency key reuse
+  const { product, variant } = await makeCatalog({ price: 1200, stock: 10 });
+  await putCart({ user: customer, product, variant, quantity: 1 });
+  const tamperedRes = await request(app)
+    .post('/api/v1/orders/checkout')
+    .set('Authorization', bearer(customer))
+    .set('Idempotency-Key', 'idem-tamper-check-1')
+    .send({
+      ...checkoutBody('bkash'),
+      total: 1,
+      subtotal: 1,
+      shippingCharge: 0,
+      pricing: { total: 1, shippingCharge: 0, subtotal: 1 },
+    });
+  assert.equal(tamperedRes.status, 201, JSON.stringify(tamperedRes.body));
+  const orderId = tamperedRes.body.data.order._id;
+  assert.equal(tamperedRes.body.data.order.pricing.subtotal, 1200);
+  assert.equal(tamperedRes.body.data.order.pricing.shippingCharge, 80);
+  assert.equal(tamperedRes.body.data.order.pricing.total, 1280);
+  assert.equal(tamperedRes.body.data.order.orderStatus, 'awaiting_payment');
+  assert.equal(tamperedRes.body.data.order.paymentStatus, 'unpaid');
+  assert.equal(tamperedRes.body.data.payment.gateway, null);
+
+  // Reusing idempotency key does NOT create duplicate order
+  const replayCheckout = await request(app)
+    .post('/api/v1/orders/checkout')
+    .set('Authorization', bearer(customer))
+    .set('Idempotency-Key', 'idem-tamper-check-1')
+    .send(checkoutBody('bkash'));
+  assert.equal(replayCheckout.status, 201);
+  assert.equal(replayCheckout.body.data.reused, true);
+  assert.equal(replayCheckout.body.data.order._id, orderId);
+
+  // 2. Reject SVG payment screenshot; accept hardened PNG + reject duplicate concurrent TrxID; 1-time correction
+  const svgAttempt = await request(app)
+    .post('/api/v1/payments/manual/submit')
+    .set('Authorization', bearer(customer))
+    .field('orderId', orderId)
+    .field('provider', 'bkash')
+    .field('trxId', 'BKA11223344')
+    .field('senderNumber', '01755556666')
+    .attach('screenshot', Buffer.from('<svg></svg>'), { filename: 'proof.png', contentType: 'image/png' });
+  assert.equal(svgAttempt.status, 400);
+
+  const validPng = await sharp({ create: { width: 20, height: 20, channels: 3, background: { r: 100, g: 10, b: 10 } } }).png().toBuffer();
+  const submit1 = await request(app)
+    .post('/api/v1/payments/manual/submit')
+    .set('Authorization', bearer(customer))
+    .field('orderId', orderId)
+    .field('provider', 'bkash')
+    .field('trxId', ' bka11223344 ')
+    .field('senderNumber', '01755556666')
+    .attach('screenshot', validPng, { filename: 'proof.png', contentType: 'image/png' });
+  assert.equal(submit1.status, 201, JSON.stringify(submit1.body));
+  assert.equal(submit1.body.data.order.paymentStatus, 'awaiting_verification');
+  assert.equal(submit1.body.data.attempt.trxId, 'BKA11223344');
+
+  // Cannot ship/confirm unverified prepaid order
+  const shipBlocked = await request(app)
+    .put(`/api/v1/orders/admin/${orderId}/status`)
+    .set('Authorization', bearer(admin))
+    .send({ status: 'confirmed' });
+  assert.equal(shipBlocked.status, 400);
+
+  // Customer corrects TrxID once while awaiting verification -> succeeds; 2nd correction fails (409)
+  const correct1 = await request(app)
+    .patch(`/api/v1/payments/manual/${orderId}/correct`)
+    .set('Authorization', bearer(customer))
+    .send({ trxId: 'BKA99887766' });
+  assert.equal(correct1.status, 200);
+  assert.equal(correct1.body.data.attempt.trxId, 'BKA99887766');
+
+  const correct2 = await request(app)
+    .patch(`/api/v1/payments/manual/${orderId}/correct`)
+    .set('Authorization', bearer(customer))
+    .send({ trxId: 'BKA00001111' });
+  assert.equal(correct2.status, 409);
+
+  // Non-admin customer cannot verify payment
+  const nonAdminVerify = await request(app)
+    .post(`/api/v1/payments/admin/${orderId}/verify`)
+    .set('Authorization', bearer(customer))
+    .send({ action: 'verify', receivedAmount: 1280 });
+  assert.equal(nonAdminVerify.status, 403);
+
+  // Admin rejects -> order stays open for retry; customer submits balance/new TrxID; admin enters Partial -> then remaining Paid
+  const rejectRes = await request(app)
+    .post(`/api/v1/payments/admin/${orderId}/verify`)
+    .set('Authorization', bearer(admin))
+    .send({ action: 'reject', rejectionReason: 'Screenshot blurry, TrxID mismatch' });
+  assert.equal(rejectRes.status, 200);
+  assert.equal(rejectRes.body.data.order.paymentStatus, 'rejected');
+  assert.equal(rejectRes.body.data.order.orderStatus, 'awaiting_payment');
+
+  const resubmit1 = await request(app)
+    .post('/api/v1/payments/manual/submit')
+    .set('Authorization', bearer(customer))
+    .send({ orderId, provider: 'bkash', trxId: 'BKA22334455', senderNumber: '01755556666' });
+  assert.equal(resubmit1.status, 201);
+
+  // Duplicate TrxID on another order fails cleanly (409)
+  await putCart({ user: customer2, product, variant, quantity: 1 });
+  const order2Res = await request(app)
+    .post('/api/v1/orders/checkout')
+    .set('Authorization', bearer(customer2))
+    .send(checkoutBody('bkash'));
+  const order2Id = order2Res.body.data.order._id;
+  const dupTrxRes = await request(app)
+    .post('/api/v1/payments/manual/submit')
+    .set('Authorization', bearer(customer2))
+    .send({ orderId: order2Id, provider: 'bkash', trxId: 'BKA22334455', senderNumber: '01766667777' });
+  assert.equal(dupTrxRes.status, 409);
+
+  // Partial payment (800 of 1280) -> balanceDue = 480, still blocked from shipping
+  const partialRes = await request(app)
+    .post(`/api/v1/payments/admin/${orderId}/verify`)
+    .set('Authorization', bearer(admin))
+    .send({ action: 'verify', receivedAmount: 800 });
+  assert.equal(partialRes.status, 200);
+  assert.equal(partialRes.body.data.order.paymentStatus, 'partial');
+  assert.equal(partialRes.body.data.order.balanceDue, 480);
+
+  const shipBlockedPartial = await request(app)
+    .put(`/api/v1/orders/admin/${orderId}/status`)
+    .set('Authorization', bearer(admin))
+    .send({ status: 'shipped' });
+  assert.equal(shipBlockedPartial.status, 400);
+
+  // Customer pays remaining 480 -> Admin confirms 480 -> Paid -> can confirm & ship
+  await request(app)
+    .post('/api/v1/payments/manual/submit')
+    .set('Authorization', bearer(customer))
+    .send({ orderId, provider: 'bkash', trxId: 'BKA77889900', senderNumber: '01755556666' });
+  const finalPaidRes = await request(app)
+    .post(`/api/v1/payments/admin/${orderId}/verify`)
+    .set('Authorization', bearer(admin))
+    .send({ action: 'verify', receivedAmount: 480 });
+  assert.equal(finalPaidRes.status, 200);
+  assert.equal(finalPaidRes.body.data.order.paymentStatus, 'paid');
+  assert.equal(finalPaidRes.body.data.order.orderStatus, 'confirmed');
+  assert.equal(finalPaidRes.body.data.order.balanceDue, 0);
+
+  // Overpaid flow requires adminNote, records overpaidBy, and Paid order cannot be permanently deleted even by Owner!
+  await request(app)
+    .post('/api/v1/payments/manual/submit')
+    .set('Authorization', bearer(customer2))
+    .send({ orderId: order2Id, provider: 'bkash', trxId: 'BKAOVER1234', senderNumber: '01766667777' });
+  const overpaidNoNote = await request(app)
+    .post(`/api/v1/payments/admin/${order2Id}/verify`)
+    .set('Authorization', bearer(admin))
+    .send({ action: 'verify', receivedAmount: 1350 });
+  assert.equal(overpaidNoNote.status, 400);
+  const overpaidWithNote = await request(app)
+    .post(`/api/v1/payments/admin/${order2Id}/verify`)
+    .set('Authorization', bearer(admin))
+    .send({ action: 'verify', receivedAmount: 1350, adminNote: 'Overpaid by 70 BDT; refund to bKash' });
+  assert.equal(overpaidWithNote.status, 200);
+  assert.equal(overpaidWithNote.body.data.order.paymentStatus, 'overpaid');
+  assert.equal(overpaidWithNote.body.data.order.overpaidBy, 70);
+
+  const deletePaidAttempt = await request(app)
+    .delete(`/api/v1/orders/admin/${orderId}`)
+    .set('Authorization', bearer(owner))
+    .send({ reason: 'Should fail on paid order' });
+  assert.equal(deletePaidAttempt.status, 403);
+
+  // 3. Concurrency test for last unit in stock: exactly ONE wins, stock never negative
+  const { product: scarceProd, variant: scarceVar } = await makeCatalog({ price: 900, stock: 1 });
+  const racer1 = await makeUser('customer');
+  const racer2 = await makeUser('customer');
+  await putCart({ user: racer1, product: scarceProd, variant: scarceVar, quantity: 1 });
+  await putCart({ user: racer2, product: scarceProd, variant: scarceVar, quantity: 1 });
+  const [race1, race2] = await Promise.all([
+    request(app).post('/api/v1/orders/checkout').set('Authorization', bearer(racer1)).send(checkoutBody('bkash')),
+    request(app).post('/api/v1/orders/checkout').set('Authorization', bearer(racer2)).send(checkoutBody('bkash')),
+  ]);
+  const statuses = [race1.status, race2.status].sort();
+  assert.deepEqual(statuses, [201, 409]);
+  assert.equal((await ProductVariant.findById(scarceVar._id)).stock, 0);
+
+  // Winner order expires -> secured /api/jobs/expire-orders releases stock exactly once & blocks invalid secret
+  const winnerOrderId = race1.status === 201 ? race1.body.data.order._id : race2.body.data.order._id;
+  await Order.updateOne({ _id: winnerOrderId }, { $set: { paymentExpiresAt: new Date(Date.now() - 60_000) } });
+
+  const prevJobSecret = env.JOBS_SECRET;
+  env.JOBS_SECRET = 'test-job-secret-token';
+  try {
+    const unauthJob = await request(app).post('/api/jobs/expire-orders').send({});
+    assert.equal(unauthJob.status, 401);
+
+    const jobRun1 = await request(app).post('/api/jobs/expire-orders').set('X-Job-Secret', 'test-job-secret-token').send({});
+    assert.equal(jobRun1.status, 200);
+    assert.equal((await Order.findById(winnerOrderId)).orderStatus, 'expired');
+    assert.equal((await ProductVariant.findById(scarceVar._id)).stock, 1);
+
+    // Calling expiry job again stays idempotent (stock stays 1, never becomes 2)
+    await request(app).post('/api/jobs/expire-orders').set('X-Job-Secret', 'test-job-secret-token').send({});
+    assert.equal((await ProductVariant.findById(scarceVar._id)).stock, 1);
+  } finally {
+    env.JOBS_SECRET = prevJobSecret;
+  }
+
+  // Admin cannot delete expired/never-paid order; Owner CAN permanently delete never-paid order with audit log
+  const adminDel = await request(app)
+    .delete(`/api/v1/orders/admin/${winnerOrderId}`)
+    .set('Authorization', bearer(admin))
+    .send({ reason: 'Admin attempt should fail' });
+  assert.equal(adminDel.status, 403);
+
+  const ownerDel = await request(app)
+    .delete(`/api/v1/orders/admin/${winnerOrderId}`)
+    .set('Authorization', bearer(owner))
+    .send({ reason: 'Expired test order cleanup' });
+  assert.equal(ownerDel.status, 200);
+  assert.ok((await AuditLog.countDocuments({ action: 'order.owner_permanently_deleted' })) >= 1);
+
+  // 4. COD flow including Delivered = cod_collected + COD Phone OTP protection + high-risk flag
+  await Settings.findOneAndUpdate({}, { $set: { codRequireFirstOrderOtp: true, codMaxPerPhonePerDay: 2 } });
+  settingsService.invalidateSettingsCache();
+  await putCart({ user: customer, product, variant, quantity: 1 });
+  const codBody = { ...checkoutBody('cod'), shippingAddress: { ...checkoutBody('cod').shippingAddress, phone: '01912345678' } };
+  const otpRequiredRes = await request(app).post('/api/v1/orders/checkout').set('Authorization', bearer(customer)).send(codBody);
+  assert.equal(otpRequiredRes.status, 403);
+
+  const sendOtp = await request(app).post('/api/v1/orders/cod-otp/send').send({ phone: '01912345678' });
+  assert.equal(sendOtp.status, 200);
+  const verifyOtp = await request(app).post('/api/v1/orders/cod-otp/verify').send({ phone: '01912345678', code: sendOtp.body.data.devOtp });
+  assert.equal(verifyOtp.status, 200);
+
+  const codPlaced = await request(app).post('/api/v1/orders/checkout').set('Authorization', bearer(customer)).send(codBody);
+  assert.equal(codPlaced.status, 201);
+  const codId = codPlaced.body.data.order._id;
+  for (const nextSt of ['confirmed', 'processing', 'shipped', 'delivered']) {
+    const stepRes = await request(app)
+      .put(`/api/v1/orders/admin/${codId}/status`)
+      .set('Authorization', bearer(admin))
+      .send({ status: nextSt });
+    assert.equal(stepRes.status, 200, JSON.stringify(stepRes.body));
+  }
+  const deliveredCod = await Order.findById(codId).lean();
+  assert.equal(deliveredCod.paymentStatus, 'cod_collected');
+  assert.ok(deliveredCod.collectedAt);
+  assert.equal(String(deliveredCod.collectedBy), String(admin._id));
+
+  // Verify no unredacted PaymentAttempt or Order contains raw card/PIN/OTP
+  const allDbJson = JSON.stringify({
+    orders: await Order.find({}).lean(),
+    attempts: await PaymentAttempt.find({}).lean(),
+    counters: await Counter.find({}).lean(),
+  });
+  assert.equal(allDbJson.includes('cardNumber'), false);
+  assert.equal(allDbJson.includes('cvc'), false);
+});
+
+test('Phase 5: Analytics tracking, bot/admin exclusion, visitor->user login linking, abandoned carts, viewed-not-purchased & 90d TTL', async () => {
+  const AnalyticsEvent = require('../../src/modules/analytics/analyticsEvent.model');
+  const DailyAnalytics = require('../../src/modules/analytics/dailyAnalytics.model');
+  const admin = await makeUser('admin');
+  const customer = await makeUser('customer');
+  const { product: prodViewedOnly, variant: v1 } = await makeCatalog({ price: 950, stock: 5 });
+  const { product: prodAbandoned, variant: v2 } = await makeCatalog({ price: 1450, stock: 5 });
+
+  // 1. Bots and admin sessions must be excluded
+  const botRes = await request(app)
+    .post('/api/v1/analytics/events')
+    .set('User-Agent', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)')
+    .send({ eventType: 'product_view', visitorId: 'vis-bot-1', productId: prodViewedOnly._id.toString() });
+  assert.equal(botRes.status, 202);
+  assert.equal(botRes.body.data.tracked, false);
+
+  const adminViewRes = await request(app)
+    .post('/api/v1/analytics/events')
+    .set('Authorization', bearer(admin))
+    .send({ eventType: 'product_view', visitorId: 'vis-admin-1', productId: prodViewedOnly._id.toString() });
+  assert.equal(adminViewRes.status, 202);
+  assert.equal(adminViewRes.body.data.tracked, false);
+
+  // 2. Guest visitor browses + searches, then logs in and events link to userId
+  const guestVisitorId = 'vis-guest-9988';
+  const view1 = await request(app)
+    .post('/api/v1/analytics/events')
+    .set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/128.0')
+    .send({
+      eventType: 'product_view',
+      visitorId: guestVisitorId,
+      productId: prodViewedOnly._id.toString(),
+      referrer: 'https://google.com',
+      path: '/products/winter-knit',
+    });
+  assert.equal(view1.status, 202);
+  assert.equal(view1.body.data.tracked, true);
+
+  const searchRes = await request(app)
+    .post('/api/v1/analytics/events')
+    .send({ eventType: 'search', visitorId: guestVisitorId, searchQuery: 'winter sweater' });
+  assert.equal(searchRes.status, 202);
+  assert.equal(searchRes.body.data.tracked, true);
+
+  const loginRes = await request(app)
+    .post('/api/v1/auth/login')
+    .set('X-Visitor-Id', guestVisitorId)
+    .send({ email: customer.email, password: 'Password123!' });
+  assert.equal(loginRes.status, 200);
+
+  const linkedEvents = await AnalyticsEvent.find({ visitorId: guestVisitorId }).lean();
+  assert.equal(linkedEvents.length, 2);
+  assert.ok(linkedEvents.every((ev) => String(ev.userId) === String(customer._id)));
+
+  // 3. Abandoned cart + checkout/order_complete tracking updates counters & daily rollups
+  await putCart({ user: customer, product: prodAbandoned, variant: v2, quantity: 2 });
+  await Cart.updateOne(
+    { user: customer._id },
+    { $set: { updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000) } },
+    { timestamps: false },
+  );
+
+  // Separate user purchases prodViewedOnly? Keep prodViewedOnly unpurchased so it shows in viewedNotPurchased!
+  const nonAdminOverview = await request(app)
+    .get('/api/v1/analytics/admin/overview')
+    .set('Authorization', bearer(customer));
+  assert.equal(nonAdminOverview.status, 403);
+
+  const overview = await request(app)
+    .get('/api/v1/analytics/admin/overview?days=30&abandonedAfterMinutes=30')
+    .set('Authorization', bearer(admin));
+  assert.equal(overview.status, 200, JSON.stringify(overview.body));
+  assert.ok(overview.body.data.summary.productViews >= 1);
+  assert.ok(overview.body.data.summary.searches >= 1);
+  assert.ok(overview.body.data.viewedNotPurchased.some((p) => String(p._id) === String(prodViewedOnly._id)));
+  assert.ok(overview.body.data.abandonedCarts.some((c) => c.customerEmail === customer.email && c.itemCount === 2));
+
+  const prodStats = await request(app)
+    .get(`/api/v1/analytics/admin/products/${prodViewedOnly._id}`)
+    .set('Authorization', bearer(admin));
+  assert.equal(prodStats.status, 200);
+  assert.equal(prodStats.body.data.viewCount, 1);
+  assert.equal(prodStats.body.data.purchaseCount, 0);
+
+  const dailyCount = await DailyAnalytics.countDocuments();
+  assert.ok(dailyCount >= 1);
+
+  // Confirm 90-day TTL index exists on events schema
+  const indexes = AnalyticsEvent.schema.indexes();
+  assert.ok(indexes.some(([keys, opts]) => keys.createdAt === 1 && opts.expireAfterSeconds === 90 * 24 * 60 * 60));
 });

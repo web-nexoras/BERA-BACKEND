@@ -2,12 +2,21 @@
 
 const crypto = require('crypto');
 const mongoose = require('mongoose');
+const { getDhakaDateKey } = require('./dhakaTime');
 
-// format: NF-YYYY-XXXXXXXXXXXX
-function generateOrderNumber() {
-  const year = new Date().getFullYear();
-  const suffix = crypto.randomBytes(6).toString('hex').toUpperCase();
-  return `NF-${year}-${suffix}`;
+// Fallback synchronous format if called without counter: BERA-YYMMDD-XXXX
+function generateOrderNumber(date = new Date()) {
+  const dateKey = getDhakaDateKey(date).replace(/-/g, '').slice(2); // YYMMDD
+  const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `BERA-${dateKey}-${suffix}`;
+}
+
+// Race-safe atomic daily sequential format: BERA-YYMMDD-0001
+async function generateDailyOrderNumber(date = new Date()) {
+  const Counter = require('../models/counter.model');
+  const yymmdd = getDhakaDateKey(date).replace(/-/g, '').slice(2); // YYMMDD
+  const seq = await Counter.nextSequence(`order:${yymmdd}`);
+  return `BERA-${yymmdd}-${String(seq).padStart(4, '0')}`;
 }
 
 function calculatePagination(page, limit, total) {
@@ -46,6 +55,7 @@ function hashToken(token) {
 
 module.exports = {
   generateOrderNumber,
+  generateDailyOrderNumber,
   calculatePagination,
   getSkip,
   sanitizePhoneNumber,

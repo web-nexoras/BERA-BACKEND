@@ -26,30 +26,56 @@ const generateTranId = () => {
   return `NF-${Date.now()}-${rand}`;
 };
 
-const DEFAULT_MOBILE_PROVIDERS = [
-  { id: 'bkash', name: 'bKash', gatewayCode: 'bkash', tagline: 'Instant wallet payment', enabled: true },
-  { id: 'nagad', name: 'Nagad', gatewayCode: 'nagad', tagline: 'Quick digital wallet', enabled: true },
-  { id: 'rocket', name: 'Rocket', gatewayCode: 'rocket', tagline: 'DBBL mobile banking', enabled: true },
-  { id: 'upay', name: 'Upay', gatewayCode: 'upay', tagline: 'UCB mobile wallet', enabled: true },
-];
+const MANUAL_METHOD_META = {
+  bkash: { id: 'bkash', name: 'bKash', gatewayCode: 'bkash', tagline: 'Send Money / Bangla QR' },
+  nagad: { id: 'nagad', name: 'Nagad', gatewayCode: 'nagad', tagline: 'Send Money / Bangla QR' },
+  rocket: { id: 'rocket', name: 'Rocket', gatewayCode: 'rocket', tagline: 'Send Money / DBBL QR' },
+};
 
 const getPublicPaymentConfig = async () => {
   const settings = await getSettings().getSettings();
-  const rawProviders = Array.isArray(settings.mobileBankingProviders) && settings.mobileBankingProviders.length > 0
-    ? settings.mobileBankingProviders
-    : DEFAULT_MOBILE_PROVIDERS;
+  const { formatPaymentNumberDisplay } = require('../admin/paymentSettings.service');
+  const gatewayEnabled = Boolean(env.PAYMENT_SSLCOMMERZ_ENABLED && settings.sslcommerzEnabled);
+
+  const manualMethods = [];
+  for (const key of ['bkash', 'nagad', 'rocket']) {
+    const entry = settings.manualPaymentMethods?.[key];
+    const cleanNumber = String(entry?.number || '').trim();
+    if (entry?.enabled && cleanNumber) {
+      manualMethods.push({
+        id: key,
+        name: MANUAL_METHOD_META[key].name,
+        tagline: MANUAL_METHOD_META[key].tagline,
+        number: cleanNumber,
+        formattedNumber: formatPaymentNumberDisplay(cleanNumber),
+        accountType: entry.accountType || 'Personal',
+        instructionsEn: entry.instructionsEn || '',
+        instructionsBn: entry.instructionsBn || '',
+        qrImageUrl: entry.qrImageUrl || '',
+      });
+    }
+  }
+
   return {
-    gateway: 'sslcommerz',
-    sandboxMode: !env.SSLCOMMERZ_IS_LIVE,
+    gateway: gatewayEnabled ? 'sslcommerz' : null,
+    sandboxMode: gatewayEnabled ? !env.SSLCOMMERZ_IS_LIVE : false,
     codEnabled: Boolean(settings.codEnabled),
-    sslcommerzEnabled: Boolean(settings.sslcommerzEnabled),
-    mobileBankingProviders: rawProviders.map((p) => ({
-      id: p.id,
-      name: p.name,
-      gatewayCode: p.gatewayCode,
-      tagline: p.tagline || '',
-      enabled: Boolean(p.enabled),
-    })),
+    codRequireFirstOrderOtp: Boolean(settings.codRequireFirstOrderOtp),
+    codRequireAdvanceShipping: Boolean(settings.codRequireAdvanceShipping),
+    manualPaymentWindowHours: Number(settings.manualPaymentWindowHours || env.MANUAL_PAYMENT_WINDOW_HOURS || 24),
+    deliveryChargeInsideDhaka: Number(settings.deliveryChargeInsideDhaka ?? env.SHIPPING_CHARGE_INSIDE_DHAKA ?? 80),
+    deliveryChargeOutsideDhaka: Number(settings.deliveryChargeOutsideDhaka ?? env.SHIPPING_CHARGE_OUTSIDE_DHAKA ?? 150),
+    sslcommerzEnabled: gatewayEnabled,
+    manualMethods,
+    mobileBankingProviders: gatewayEnabled
+      ? (settings.mobileBankingProviders || []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          gatewayCode: p.gatewayCode,
+          tagline: p.tagline || '',
+          enabled: Boolean(p.enabled),
+        }))
+      : [],
   };
 };
 
@@ -88,6 +114,9 @@ const isLocalHttpUrl = (value) => {
 
 // Create the payment session through the registered provider and return its gateway URL.
 const initSSLCommerzPayment = async (order, user, options = {}) => {
+  if (!env.PAYMENT_SSLCOMMERZ_ENABLED) {
+    throw new AppError('SSLCommerz payment gateway is disabled.', StatusCodes.NOT_FOUND);
+  }
   const Order = getOrder();
   const Payment = getPayment();
   const gatewayName = String(options.gateway || 'sslcommerz').toLowerCase();
@@ -171,8 +200,9 @@ const initSSLCommerzPayment = async (order, user, options = {}) => {
 const initiatePaymentForOrder = async (userId, orderId, options = {}) => {
   const Order = getOrder();
   const order = await Order.findOne({
-    _id: orderId, user: userId, paymentMethod: 'sslcommerz', orderStatus: 'pending',
-    paymentStatus: { $in: ['pending', 'failed'] },
+    _id: orderId, user: userId, paymentMethod: 'sslcommerz',
+    orderStatus: { $in: ['awaiting_payment', 'pending'] },
+    paymentStatus: { $in: ['unpaid', 'pending', 'failed', 'rejected'] },
   });
   if (!order) throw new AppError('Eligible online-payment order not found.', StatusCodes.NOT_FOUND);
 
@@ -438,9 +468,9 @@ const _markPaymentFailed = async (payment, order, sslData, reason) => {
       payment.gatewayResponse = updated.gatewayResponse;
     }
   }
-  if (markedFailed && order && order.orderStatus === 'pending') {
+  if (markedFailed && order && ['awaiting_payment', 'pending'].includes(order.orderStatus)) {
     order.paymentStatus = 'failed';
-    order.statusHistory.push({ status: 'pending', note: `Payment failed: ${reason}`, updatedAt: new Date() });
+    order.statusHistory.push({ status: order.orderStatus, note: `Payment failed: ${reason}`, updatedAt: new Date() });
     await order.save();
   }
   if (markedFailed) logger.warn('Payment marked as failed', { tranId: sslData?.tran_id, reason });

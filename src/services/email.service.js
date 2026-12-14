@@ -404,6 +404,197 @@ async function sendDailyReportEmail(adminEmail, reportData) {
   });
 }
 
+async function sendPaymentSettingConfirmEmail(owner, {
+  method,
+  actorName,
+  actorEmail,
+  oldValueMasked,
+  newValueMasked,
+  confirmUrl,
+  revokeUrl,
+  ip,
+  requestedAt,
+}) {
+  const methodLabel = String(method || '').toUpperCase();
+  const subject = `Confirm payment settings change (${methodLabel}) — BERA FASHION`;
+  await sendEmail({
+    to: owner,
+    subject,
+    text: `${actorName || actorEmail} requested a change to ${methodLabel} payment settings (${oldValueMasked?.number || 'none'} -> ${newValueMasked?.number || 'none'}). Confirm within 30 minutes: ${confirmUrl} | If this was not you: ${revokeUrl}`,
+    html: wrapEmailLayout(
+      subject,
+      `
+        <h2 style="margin:0 0 12px;color:#1b1b23;font-size:20px;">Confirm Payment Settings Change</h2>
+        <p style="margin:0 0 12px;">Hello ${escapeHtml(owner.name || 'Owner')},</p>
+        <p style="margin:0 0 14px;">A request was made to update your store's <strong>${escapeHtml(methodLabel)}</strong> payment configuration:</p>
+        <ul style="margin:0 0 16px;padding-left:20px;">
+          <li><strong>Requested by:</strong> ${escapeHtml(actorName || actorEmail)} (${escapeHtml(actorEmail)})</li>
+          <li><strong>IP Address:</strong> ${escapeHtml(ip || 'Unknown')}</li>
+          <li><strong>Time:</strong> ${escapeHtml(requestedAt ? new Date(requestedAt).toISOString() : new Date().toISOString())}</li>
+          <li><strong>Old Number:</strong> ${escapeHtml(oldValueMasked?.number || 'Not set')} (${escapeHtml(oldValueMasked?.accountType || 'Personal')}, ${oldValueMasked?.enabled ? 'Enabled' : 'Disabled'})</li>
+          <li><strong>New Number:</strong> ${escapeHtml(newValueMasked?.number || 'Not set')} (${escapeHtml(newValueMasked?.accountType || 'Personal')}, ${newValueMasked?.enabled ? 'Enabled' : 'Disabled'})</li>
+        </ul>
+        <p style="margin:0 0 16px;">The previous number will continue showing to customers until you confirm this single-use link (expires in 30 minutes):</p>
+        <p style="margin:0 0 18px;">
+          <a href="${escapeHtml(confirmUrl)}" style="display:inline-block;padding:12px 22px;background:#800000;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;">Confirm Payment Change</a>
+        </p>
+        <p style="margin:0;font-size:12px;color:#b91c1c;">
+          If you did NOT request this change, click immediately to revoke it and lock payment settings:
+          <a href="${escapeHtml(revokeUrl)}" style="color:#b91c1c;font-weight:700;">This wasn't me</a>
+        </p>
+      `,
+    ),
+  });
+}
+
+async function sendPaymentSettingAlertEmail(owner, {
+  actorName,
+  actorEmail,
+  method,
+  oldValueMasked,
+  newValueMasked,
+  revokeUrl,
+  ip,
+  requestedAt,
+}) {
+  const methodLabel = String(method || '').toUpperCase();
+  const subject = `Security Notice: ${methodLabel} payment settings change requested`;
+  await sendEmail({
+    to: owner,
+    subject,
+    text: `Security alert: ${actorName || actorEmail} requested updating ${methodLabel} (${oldValueMasked?.number || 'none'} -> ${newValueMasked?.number || 'none'}) from IP ${ip || 'unknown'}. If unauthorized, click: ${revokeUrl}`,
+    html: wrapEmailLayout(
+      subject,
+      `
+        <h2 style="margin:0 0 12px;color:#800000;font-size:20px;">Owner Payment Settings Security Notice</h2>
+        <p style="margin:0 0 12px;">A payment receiving number or QR change was initiated for <strong>${escapeHtml(methodLabel)}</strong>.</p>
+        <ul style="margin:0 0 16px;padding-left:20px;">
+          <li><strong>Actor:</strong> ${escapeHtml(actorName || '')} (${escapeHtml(actorEmail)})</li>
+          <li><strong>IP Address:</strong> ${escapeHtml(ip || 'Unknown')}</li>
+          <li><strong>Timestamp:</strong> ${escapeHtml(requestedAt ? new Date(requestedAt).toISOString() : new Date().toISOString())}</li>
+          <li><strong>Previous:</strong> ${escapeHtml(oldValueMasked?.number || 'Not set')} (${oldValueMasked?.enabled ? 'Enabled' : 'Disabled'})</li>
+          <li><strong>Proposed:</strong> ${escapeHtml(newValueMasked?.number || 'Not set')} (${newValueMasked?.enabled ? 'Enabled' : 'Disabled'})</li>
+        </ul>
+        <p style="margin:0;">
+          <a href="${escapeHtml(revokeUrl)}" style="display:inline-block;padding:10px 18px;background:#b91c1c;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;">This wasn't me — Revoke &amp; Lock</a>
+        </p>
+      `,
+    ),
+  });
+}
+
+async function sendPaymentSubmittedEmail(user, order, attempt) {
+  if (!user?.email) return;
+  const subject = `Payment submitted for verification — ${order.orderNumber}`;
+  await sendEmail({
+    to: user,
+    subject,
+    text: `We received your ${attempt.provider} payment details (TrxID: ${attempt.trxId}) for order ${order.orderNumber} (BDT ${order.pricing.total}). Our team will verify and confirm before shipping.`,
+    html: wrapEmailLayout(
+      subject,
+      `
+        <h2 style="margin:0 0 12px;color:#1b1b23;font-size:20px;">Payment Submitted</h2>
+        <p style="margin:0 0 12px;">We received your manual payment details for order <strong>${escapeHtml(order.orderNumber)}</strong>.</p>
+        <ul style="margin:0 0 14px;padding-left:20px;">
+          <li><strong>Method:</strong> ${escapeHtml(String(attempt.provider || '').toUpperCase())}</li>
+          <li><strong>Transaction ID:</strong> ${escapeHtml(attempt.trxId || 'N/A')}</li>
+          <li><strong>Order Total:</strong> &#2547;${escapeHtml(order.pricing.total)}</li>
+        </ul>
+        <p style="margin:0;color:#6d6d7b;">Our team verifies payments manually before dispatch.</p>
+      `,
+    ),
+  });
+}
+
+async function sendPaymentVerifiedEmail(user, order, attempt) {
+  if (!user?.email) return;
+  const subject = `Payment verified — Order ${order.orderNumber}`;
+  await sendEmail({
+    to: user,
+    subject,
+    text: `Payment for order ${order.orderNumber} has been verified (Received BDT ${attempt?.receivedAmount ?? order.pricing.total}). Status: ${order.paymentStatus}.`,
+    html: wrapEmailLayout(
+      subject,
+      `
+        <h2 style="margin:0 0 12px;color:#065f46;font-size:20px;">Payment Verified</h2>
+        <p style="margin:0 0 12px;">Thank you! Your payment for order <strong>${escapeHtml(order.orderNumber)}</strong> is confirmed.</p>
+        <p style="margin:0;">Amount verified: <strong>&#2547;${escapeHtml(attempt?.receivedAmount ?? order.pricing.total)}</strong></p>
+      `,
+    ),
+  });
+}
+
+async function sendPaymentPartialEmail(user, order, attempt) {
+  if (!user?.email) return;
+  const balanceDue = Number(order.balanceDue ?? attempt?.balanceDue ?? 0);
+  const subject = `Partial payment received — Balance due for ${order.orderNumber}`;
+  await sendEmail({
+    to: user,
+    subject,
+    text: `We received BDT ${order.receivedAmount || attempt?.receivedAmount || 0} for ${order.orderNumber}. Remaining balance due: BDT ${balanceDue}. Please submit a new Transaction ID for the remaining balance.`,
+    html: wrapEmailLayout(
+      subject,
+      `
+        <h2 style="margin:0 0 12px;color:#b45309;font-size:20px;">Partial Payment Received</h2>
+        <p style="margin:0 0 12px;">We verified a partial payment for order <strong>${escapeHtml(order.orderNumber)}</strong>:</p>
+        <ul style="margin:0 0 14px;padding-left:20px;">
+          <li><strong>Order Total:</strong> &#2547;${escapeHtml(order.pricing.total)}</li>
+          <li><strong>Received So Far:</strong> &#2547;${escapeHtml(order.receivedAmount)}</li>
+          <li><strong>Balance Due:</strong> &#2547;${escapeHtml(balanceDue)}</li>
+        </ul>
+        <p style="margin:0;">Please submit a new Transaction ID for the remaining balance from your order page before we can ship your order.</p>
+      `,
+    ),
+  });
+}
+
+async function sendPaymentRejectedEmail(user, order, attempt, retryUrl = '') {
+  if (!user?.email) return;
+  const subject = `Payment could not be verified — ${order.orderNumber}`;
+  await sendEmail({
+    to: user,
+    subject,
+    text: `Payment submission (TrxID: ${attempt?.trxId || 'N/A'}) for order ${order.orderNumber} was rejected: ${attempt?.rejectionReason || 'Verification mismatch'}. ${retryUrl ? `Submit again: ${retryUrl}` : ''}`,
+    html: wrapEmailLayout(
+      subject,
+      `
+        <h2 style="margin:0 0 12px;color:#b91c1c;font-size:20px;">Payment Verification Issue</h2>
+        <p style="margin:0 0 12px;">Your payment submission for order <strong>${escapeHtml(order.orderNumber)}</strong> was not approved.</p>
+        <p style="margin:0 0 14px;"><strong>Reason:</strong> ${escapeHtml(attempt?.rejectionReason || 'Please check your transaction details.')}</p>
+        ${retryUrl ? `<p style="margin:0;"><a href="${escapeHtml(retryUrl)}" style="display:inline-block;padding:10px 18px;background:#800000;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;">Submit Payment Again</a></p>` : ''}
+      `,
+    ),
+  });
+}
+
+async function sendOrderExpiringEmail(user, order) {
+  if (!user?.email) return;
+  const subject = `Payment window closing soon — ${order.orderNumber}`;
+  await sendEmail({
+    to: user,
+    subject,
+    text: `Your order ${order.orderNumber} (BDT ${order.pricing.total}) is still awaiting payment and will expire soon if payment is not submitted.`,
+    html: wrapEmailLayout(
+      subject,
+      `<h2 style="margin:0 0 12px;color:#b45309;font-size:20px;">Complete Payment Before Expiry</h2><p style="margin:0;">Order <strong>${escapeHtml(order.orderNumber)}</strong> awaits payment of &#2547;${escapeHtml(order.pricing.total)}. Please submit your Transaction ID before the payment window expires.</p>`,
+    ),
+  });
+}
+
+async function sendOrderExpiredEmail(user, order) {
+  if (!user?.email) return;
+  const subject = `Order expired — ${order.orderNumber}`;
+  await sendEmail({
+    to: user,
+    subject,
+    text: `Order ${order.orderNumber} expired because payment was not completed within the payment window. Reserved items have been released.`,
+    html: wrapEmailLayout(
+      subject,
+      `<h2 style="margin:0 0 12px;color:#1b1b23;font-size:20px;">Order Expired</h2><p style="margin:0;">Order <strong>${escapeHtml(order.orderNumber)}</strong> has expired and reserved stock was released. You can place a new order anytime.</p>`,
+    ),
+  });
+}
+
 /* -------------------------------------------------------------------------- */
 /* Diagnostics                                                                */
 /* -------------------------------------------------------------------------- */
@@ -484,6 +675,7 @@ function getProvider() {
 }
 
 module.exports = {
+  escapeHtml,
   sendEmail,
   sendViaBrevo,
   sendViaSmtp,
@@ -495,6 +687,14 @@ module.exports = {
   sendOrderConfirmationEmail,
   sendLowStockAlertEmail,
   sendDailyReportEmail,
+  sendPaymentSettingConfirmEmail,
+  sendPaymentSettingAlertEmail,
+  sendPaymentSubmittedEmail,
+  sendPaymentVerifiedEmail,
+  sendPaymentPartialEmail,
+  sendPaymentRejectedEmail,
+  sendOrderExpiringEmail,
+  sendOrderExpiredEmail,
   checkConfiguration,
   getProvider,
 };

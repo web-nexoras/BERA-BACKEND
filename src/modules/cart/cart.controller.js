@@ -2,6 +2,7 @@
 
 const asyncHandler = require('../../utils/asyncHandler');
 const cartService = require('./cart.service');
+const analyticsService = require('../analytics/analytics.service');
 const { successResponse } = require('../../utils/apiResponse');
 const { StatusCodes } = require('http-status-codes');
 
@@ -15,6 +16,22 @@ const getCart = asyncHandler(async (req, res) => {
 
 const addToCart = asyncHandler(async (req, res) => {
   const data = await cartService.addToCart(uid(req), sid(req), req.body);
+  await analyticsService.trackEventSafe(
+    {
+      eventType: 'add_to_cart',
+      visitorId: req.headers['x-visitor-id'] || sid(req) || (uid(req) ? `user:${uid(req)}` : ''),
+      productId: req.body.productId,
+      variantId: req.body.variantId,
+      quantity: req.body.quantity || 1,
+      path: req.headers.referer || '/cart',
+    },
+    {
+      userId: uid(req),
+      userRole: req.user?.role || '',
+      userAgent: req.headers['user-agent'] || '',
+      sessionId: sid(req) || '',
+    },
+  );
   return successResponse(res, 'Item added to cart', data, StatusCodes.CREATED);
 });
 

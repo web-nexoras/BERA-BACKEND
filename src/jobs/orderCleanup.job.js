@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const Order = require('../modules/order/order.model');
 const Payment = require('../modules/payment/payment.model');
 const { releaseStock } = require('../modules/inventory/inventory.service');
+const { expireDueOrdersBatch } = require('../modules/order/orderExpiry.service');
 const { redisClient, isAvailable } = require('../config/redis');
 const logger = require('../utils/logger');
 const env = require('../config/env');
@@ -38,9 +39,9 @@ async function runOrderCleanup() {
     const cutoffTime = new Date(Date.now() - env.UNPAID_ORDER_CANCEL_MINUTES * 60 * 1000);
 
     const unpaidOrders = await Order.find({
-      orderStatus: 'pending',
+      orderStatus: { $in: ['awaiting_payment', 'pending'] },
       paymentMethod: 'sslcommerz',
-      paymentStatus: { $in: ['pending', 'failed'] },
+      paymentStatus: { $in: ['unpaid', 'pending', 'failed'] },
       createdAt: { $lt: cutoffTime },
     });
 
@@ -55,8 +56,8 @@ async function runOrderCleanup() {
           const cancelledOrder = await Order.findOneAndUpdate(
             {
               _id: order._id,
-              orderStatus: 'pending',
-              paymentStatus: { $in: ['pending', 'failed'] },
+              orderStatus: { $in: ['awaiting_payment', 'pending'] },
+              paymentStatus: { $in: ['unpaid', 'pending', 'failed'] },
             },
             {
               $set: {
@@ -98,6 +99,8 @@ async function runOrderCleanup() {
     }
 
     logger.info(`[orderCleanup] Completed — cancelled ${cancelled} order(s) in ${Date.now() - startTime}ms`);
+    const expirySummary = await expireDueOrdersBatch();
+    logger.info('[orderCleanup] Expiry sweep summary', expirySummary);
   } catch (err) {
     logger.error('[orderCleanup] Job failed', { error: err.message });
   } finally {

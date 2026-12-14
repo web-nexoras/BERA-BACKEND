@@ -3,19 +3,14 @@
 const { z } = require('zod');
 const { objectId, bdPhoneField, requiredEnum, pageQuery, limitQuery } = require('../../utils/validation');
 const { assertNoRawCardFields } = require('../../services/payments/paymentProvider.interface');
+const {
+  ORDER_STATUS_LIST,
+  PAYMENT_STATUS_LIST,
+  PAYMENT_METHODS,
+} = require('../../constants/orderStateMachine');
 
-const ORDER_STATUSES = [
-  'pending',
-  'confirmed',
-  'processing',
-  'shipped',
-  'delivered',
-  'cancelled',
-  'return_requested',
-  'returned',
-];
-
-const PAYMENT_STATUSES = ['pending', 'paid', 'failed', 'refunded', 'partial_refund'];
+const ORDER_STATUSES = ORDER_STATUS_LIST;
+const PAYMENT_STATUSES = PAYMENT_STATUS_LIST;
 
 const shippingAddressSchema = z.object({
   recipientName: z
@@ -31,6 +26,8 @@ const shippingAddressSchema = z.object({
     .min(5, 'Address must be at least 5 characters')
     .max(200, 'Address cannot exceed 200 characters'),
   addressLine2: z.string().trim().max(200).optional().default(''),
+  area: z.string().trim().max(100).optional().default(''),
+  upazila: z.string().trim().max(100).optional().default(''),
   city: z
     .string({ error: 'City is required' })
     .trim()
@@ -53,9 +50,9 @@ const checkoutSchema = z
   .object({
     shippingAddress: shippingAddressSchema,
     paymentMethod: requiredEnum(
-      ['cod', 'sslcommerz'],
+      PAYMENT_METHODS,
       'Payment method is required',
-      'Payment method must be "cod" or "sslcommerz"',
+      'Unsupported payment method',
     ),
     paymentChannel: z.enum(['cod', 'mobile_banking', 'card']).optional(),
     providerCode: z.string().trim().max(40).optional(),
@@ -104,15 +101,33 @@ const orderQuerySchema = z.object({
   startDate: z.string().datetime().optional(),
   endDate: z.string().datetime().optional(),
   search: z.string().trim().max(100).optional(),
+  archived: z.enum(['only', 'include', 'exclude']).optional(),
 });
 
 const orderIdParamSchema = z.object({
   orderId: objectId('orderId'),
 });
 
+const codOtpSendSchema = z.object({
+  phone: bdPhoneField(),
+});
+
+const codOtpVerifySchema = z.object({
+  phone: bdPhoneField(),
+  code: z.string({ error: 'OTP code is required' }).trim().regex(/^\d{6}$/, 'OTP must be 6 digits'),
+});
+
+const changePaymentMethodSchema = z.object({
+  paymentMethod: requiredEnum(['cod', 'bkash', 'nagad', 'rocket'], 'Payment method is required', 'Unsupported payment method'),
+});
+
+const ownerDeleteOrderSchema = z.object({
+  reason: z.string({ error: 'Deletion reason is required' }).trim().min(5, 'Reason must be at least 5 characters').max(500),
+});
+
 const trackOrderQuerySchema = z
   .object({
-    orderNumber: z.string().regex(/^NF-\d{4}-(?:[A-F0-9]{6}|[A-F0-9]{12})$/, 'Invalid order number'),
+    orderNumber: z.string().regex(/^(?:BERA-\d{6}-\d{4,}|NF-\d{4}-(?:[A-F0-9]{6}|[A-F0-9]{12}))$/, 'Invalid order number'),
     phone: z.string().trim().min(1).max(30).optional(),
     email: z.string().trim().email().toLowerCase().optional(),
   })
@@ -134,4 +149,8 @@ module.exports = {
   orderQuerySchema,
   orderIdParamSchema,
   trackOrderQuerySchema,
+  codOtpSendSchema,
+  codOtpVerifySchema,
+  changePaymentMethodSchema,
+  ownerDeleteOrderSchema,
 };
