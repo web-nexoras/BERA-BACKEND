@@ -592,7 +592,7 @@ async function ownerPermanentDeleteOrder(orderId, ownerId, reason, reqMeta = {})
 
   await recordAuditLog({
     actor: ownerId,
-    actorRole: 'owner',
+    actorRole: 'admin',
     action: 'order.owner_permanently_deleted',
     targetType: 'Order',
     targetId: String(orderId),

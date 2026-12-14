@@ -463,21 +463,21 @@ async function exchangeOAuthCode(code) {
 }
 
 async function getTotpStatus(userId) {
-  const user = await User.findById(userId).select('role totpEnabled totpVerifiedAt paymentSettingsLocked').lean();
+  const user = await User.findById(userId).select('role adminPermissions totpEnabled totpVerifiedAt paymentSettingsLocked').lean();
   if (!user) throw new AppError('User not found.', StatusCodes.NOT_FOUND);
   return {
     totpEnabled: Boolean(user.totpEnabled),
     totpVerifiedAt: user.totpVerifiedAt || null,
-    recommended: user.role === 'owner' && !user.totpEnabled,
+    recommended: user.role === 'admin' && user.adminPermissions?.canManagePaymentSettings === true && !user.totpEnabled,
     paymentSettingsLocked: Boolean(user.paymentSettingsLocked),
   };
 }
 
 async function setupTotp(userId) {
-  const user = await User.findById(userId).select('email role totpEnabled').lean();
+  const user = await User.findById(userId).select('email role adminPermissions totpEnabled').lean();
   if (!user) throw new AppError('User not found.', StatusCodes.NOT_FOUND);
-  if (!['owner', 'admin'].includes(user.role)) {
-    throw new AppError('2-step verification setup here is restricted to Owner/Admin accounts.', StatusCodes.FORBIDDEN);
+  if (user.role !== 'admin' || user.adminPermissions?.canAccessAdvancedAdmin === false) {
+    throw new AppError('2-step verification setup here is restricted to Admin accounts.', StatusCodes.FORBIDDEN);
   }
   const { generateTotpSetup } = require('../../utils/totp');
   return generateTotpSetup({ email: user.email });

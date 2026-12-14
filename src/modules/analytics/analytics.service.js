@@ -9,7 +9,7 @@ const { getDhakaDayBounds } = require('../../utils/dhakaTime');
 const { StatusCodes } = require('http-status-codes');
 const AppError = require('../../utils/AppError');
 
-const STAFF_ROLES = new Set(['admin', 'staff', 'owner']);
+const ADMIN_ROLES = new Set(['admin']);
 
 const BOT_UA_PATTERN = /(bot|crawl|spider|slurp|bingpreview|facebookexternalhit|semrush|ahrefs|mj12bot|googlebot|yandexbot|baiduspider|duckduckbot|applebot|bytespider|curl\/|wget\/|python-requests|go-http-client)/i;
 
@@ -27,7 +27,7 @@ function isLikelyBot(userAgent = '') {
 }
 
 function isExcludedSession({ userRole = '', userAgent = '' }) {
-  if (STAFF_ROLES.has(String(userRole).toLowerCase())) return true;
+  if (ADMIN_ROLES.has(String(userRole).toLowerCase())) return true;
   if (isLikelyBot(userAgent)) return true;
   return false;
 }
@@ -100,7 +100,7 @@ async function trackEventSafe(payload, context = {}) {
 }
 
 async function linkVisitorToUser(visitorId, userId, role = 'customer') {
-  if (!visitorId || !userId || STAFF_ROLES.has(String(role).toLowerCase())) {
+  if (!visitorId || !userId || ADMIN_ROLES.has(String(role).toLowerCase())) {
     return { linked: 0 };
   }
   const cleanVisitorId = String(visitorId).trim().slice(0, 120);
@@ -180,7 +180,7 @@ async function getAdminAnalyticsOverview({ days = 30, abandonedAfterMinutes = 30
     }));
 
   const abandonedCarts = rawCarts
-    .filter((cart) => !cart.user || !STAFF_ROLES.has(String(cart.user.role || '').toLowerCase()))
+    .filter((cart) => !cart.user || !ADMIN_ROLES.has(String(cart.user.role || '').toLowerCase()))
     .slice(0, 15)
     .map((cart) => {
       const subtotal = (cart.items || []).reduce(

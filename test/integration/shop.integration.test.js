@@ -136,7 +136,13 @@ after(async () => {
 
 async function makeUser(role = 'customer') {
   const suffix = ++fixtureCounter;
-  return User.create({ name: `Test User ${suffix}`, email: `integration-${suffix}@example.test`, password: 'Password123!', role, isEmailVerified: true });
+  const isAdmin = role !== 'customer';
+  const adminPermissions = role === 'owner'
+    ? { canAccessAdvancedAdmin: true, canManagePaymentSettings: true, canPermanentlyDeleteOrders: true }
+    : role === 'staff'
+      ? { canAccessAdvancedAdmin: false, canManagePaymentSettings: false, canPermanentlyDeleteOrders: false }
+      : undefined;
+  return User.create({ name: `Test User ${suffix}`, email: `integration-${suffix}@example.test`, password: 'Password123!', role: isAdmin ? 'admin' : 'customer', adminPermissions, isEmailVerified: true });
 }
 function bearer(user) {
   return `Bearer ${jwt.sign({ id: String(user._id), role: user.role }, env.JWT_ACCESS_SECRET)}`;

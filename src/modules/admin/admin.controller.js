@@ -106,7 +106,7 @@ const requestPaymentMethodChange = [
     });
     return successResponse(
       res,
-      'Confirmation email sent to Owner. The previous configuration remains active until confirmed.',
+      'Confirmation email sent to Admin. The previous configuration remains active until confirmed.',
       result,
     );
   }),

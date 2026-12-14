@@ -28,7 +28,12 @@ const userSchema = new mongoose.Schema(
     },
     authProvider: { type: String, enum: ["local", "google"], default: "local" },
     googleId: { type: String, default: null, index: true },
-    role: { type: String, enum: ["customer", "staff", "admin", "owner"], default: "customer" },
+    role: { type: String, enum: ["customer","admin"], default: "customer" },
+    adminPermissions: {
+      canAccessAdvancedAdmin: { type: Boolean },
+      canManagePaymentSettings: { type: Boolean },
+      canPermanentlyDeleteOrders: { type: Boolean },
+    },
 
     isEmailVerified: { type: Boolean, default: false },
     isBlocked: { type: Boolean, default: false },

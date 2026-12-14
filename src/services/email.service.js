@@ -425,7 +425,7 @@ async function sendPaymentSettingConfirmEmail(owner, {
       subject,
       `
         <h2 style="margin:0 0 12px;color:#1b1b23;font-size:20px;">Confirm Payment Settings Change</h2>
-        <p style="margin:0 0 12px;">Hello ${escapeHtml(owner.name || 'Owner')},</p>
+        <p style="margin:0 0 12px;">Hello ${escapeHtml(owner.name || 'Admin')},</p>
         <p style="margin:0 0 14px;">A request was made to update your store's <strong>${escapeHtml(methodLabel)}</strong> payment configuration:</p>
         <ul style="margin:0 0 16px;padding-left:20px;">
           <li><strong>Requested by:</strong> ${escapeHtml(actorName || actorEmail)} (${escapeHtml(actorEmail)})</li>
@@ -466,7 +466,7 @@ async function sendPaymentSettingAlertEmail(owner, {
     html: wrapEmailLayout(
       subject,
       `
-        <h2 style="margin:0 0 12px;color:#800000;font-size:20px;">Owner Payment Settings Security Notice</h2>
+        <h2 style="margin:0 0 12px;color:#800000;font-size:20px;">Admin Payment Settings Security Notice</h2>
         <p style="margin:0 0 12px;">A payment receiving number or QR change was initiated for <strong>${escapeHtml(methodLabel)}</strong>.</p>
         <ul style="margin:0 0 16px;padding-left:20px;">
           <li><strong>Actor:</strong> ${escapeHtml(actorName || '')} (${escapeHtml(actorEmail)})</li>

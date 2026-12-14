@@ -5,7 +5,7 @@ const rateLimit = require('express-rate-limit');
 const adminController = require('./admin.controller');
 const orderController = require('../order/order.controller');
 const { authenticate, optionalAuth } = require('../../middlewares/authMiddleware');
-const { isAdmin, isOwner, isStaffOrAdmin } = require('../../middlewares/adminMiddleware');
+const { isAdmin, isStaffOrAdmin, canManagePaymentSettings } = require('../../middlewares/adminMiddleware');
 const { validateBody, validateParams, validateQuery } = require('../../middlewares/validateMiddleware');
 const { orderIdParamSchema } = require('../order/order.validation');
 const env = require('../../config/env');
@@ -45,17 +45,17 @@ router.post('/payment-settings/confirm', paymentSecurityLimiter, optionalAuth, a
 router.get('/payment-settings/revoke', paymentSecurityLimiter, optionalAuth, adminController.revokePaymentMethodChange);
 router.post('/payment-settings/revoke', paymentSecurityLimiter, optionalAuth, adminController.revokePaymentMethodChange);
 
-// Admin, Staff, and Owner routes (per-endpoint permissions further restricted below)
+// Admin routes (per-endpoint capabilities further restricted below)
 router.use(authenticate, isStaffOrAdmin);
 
 router.post(
   '/payment-settings/:method',
-  isOwner,
+  canManagePaymentSettings,
   paymentSecurityLimiter,
   validateParams(paymentMethodParamSchema),
   adminController.requestPaymentMethodChange,
 );
-router.get('/payment-settings/audit-logs', isOwner, adminController.getPaymentAuditLogs);
+router.get('/payment-settings/audit-logs', canManagePaymentSettings, adminController.getPaymentAuditLogs);
 
 router.get('/orders/unseen-count', adminOrderBadgeLimiter, orderController.getUnseenOrdersCount);
 router.patch('/orders/mark-all-seen', adminOrderBadgeLimiter, orderController.markAllOrdersSeen);

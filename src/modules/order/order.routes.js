@@ -5,7 +5,7 @@ const rateLimit = require('express-rate-limit');
 const env = require('../../config/env');
 const orderController = require('./order.controller');
 const { authenticate, optionalAuth, attachSession } = require('../../middlewares/authMiddleware');
-const { isAdmin, isStaffOrAdmin, isOwner } = require('../../middlewares/adminMiddleware');
+const { isAdmin, isStaffOrAdmin, canPermanentlyDeleteOrders } = require('../../middlewares/adminMiddleware');
 const { validateBody, validateParams, validateQuery } = require('../../middlewares/validateMiddleware');
 const {
   checkoutSchema,
@@ -93,7 +93,7 @@ router.patch(
 router.delete(
   '/admin/:orderId',
   authenticate,
-  isOwner,
+  canPermanentlyDeleteOrders,
   validateParams(orderIdParamSchema),
   validateBody(ownerDeleteOrderSchema),
   orderController.ownerDeleteOrder,

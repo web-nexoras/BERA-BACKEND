@@ -3,6 +3,7 @@
 const app = require('./app');
 const env = require('./config/env');
 const { connectDB } = require('./config/db');
+const { migrateLegacyUserRoles } = require('./modules/auth/roleMigration');
 const logger = require('./utils/logger');
 const { initJobs } = require('./jobs/index');
 
@@ -56,6 +57,8 @@ function syncLocalPortUrls(initialPort, boundPort) {
 async function bootstrap() {
   try {
     await connectDB();
+    const migratedRoles = await migrateLegacyUserRoles();
+    if (migratedRoles) logger.info(`Migrated ${migratedRoles} legacy accounts to customer/admin roles.`);
 
     const initialPort = env.PORT;
     const { server, port: boundPort } = await listenWithPortFallback(initialPort);

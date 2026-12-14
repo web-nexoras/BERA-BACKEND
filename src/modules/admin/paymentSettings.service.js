@@ -86,16 +86,16 @@ function serializeMethodSnapshot(entry, maskNumbers) {
 async function formatSettingsForViewer(settings, viewer = null) {
   const obj = typeof settings.toObject === "function" ? settings.toObject() : { ...settings };
   const role = String(viewer?.role || "").toLowerCase();
-  const isOwner = role === "owner";
+  const canManagePayments = role === "admin" && viewer?.adminPermissions?.canManagePaymentSettings === true;
 
   const manual = {};
   for (const key of MANUAL_METHOD_KEYS) {
-    manual[key] = serializeMethodSnapshot(obj.manualPaymentMethods?.[key], !isOwner);
+    manual[key] = serializeMethodSnapshot(obj.manualPaymentMethods?.[key], !canManagePayments);
   }
 
   let pendingPaymentChanges = [];
   let recentPaymentAuditLogs = [];
-  if (isOwner) {
+  if (canManagePayments) {
     const now = new Date();
     const pendingDocs = await PendingPaymentChange.find({
       status: "pending",
@@ -125,7 +125,7 @@ async function formatSettingsForViewer(settings, viewer = null) {
   }
 
   const ownerDoc = viewer?.id || viewer?._id
-    ? await User.findById(viewer.id || viewer._id).select("totpEnabled paymentSettingsLocked role").lean()
+    ? await User.findById(viewer.id || viewer._id).select("totpEnabled paymentSettingsLocked role adminPermissions").lean()
     : null;
 
   return {
@@ -139,18 +139,18 @@ async function formatSettingsForViewer(settings, viewer = null) {
       lastChangedByName: obj.paymentSettingsLastChangedByName || "",
       lastChangedByEmail: obj.paymentSettingsLastChangedByEmail || "",
       lastChangedAt: obj.paymentSettingsLastChangedAt || null,
-      viewerCanEdit: isOwner,
-      ownerTotpEnabled: isOwner ? Boolean(ownerDoc?.totpEnabled) : true,
+      viewerCanEdit: canManagePayments,
+      ownerTotpEnabled: canManagePayments ? Boolean(ownerDoc?.totpEnabled) : true,
     },
-    ...(isOwner ? { pendingPaymentChanges, recentPaymentAuditLogs } : {}),
+    ...(canManagePayments ? { pendingPaymentChanges, recentPaymentAuditLogs } : {}),
   };
 }
 
 async function verifyOwnerPasswordWithLockout(ownerId, currentPassword) {
   const user = await User.findById(ownerId).select("+password +failedPasswordAttempts +passwordActionLockedUntil");
-  if (!user) throw new AppError("Owner account not found.", StatusCodes.NOT_FOUND);
-  if (user.role !== "owner") {
-    throw new AppError("Only the Owner can modify payment settings.", StatusCodes.FORBIDDEN);
+  if (!user) throw new AppError("Admin account not found.", StatusCodes.NOT_FOUND);
+  if (user.role !== "admin" || user.adminPermissions?.canManagePaymentSettings !== true) {
+    throw new AppError("Only an authorized Admin can modify payment settings.", StatusCodes.FORBIDDEN);
   }
   if (user.paymentSettingsLocked) {
     throw new AppError("Payment settings for this account are locked due to a security alert.", StatusCodes.FORBIDDEN);
@@ -180,7 +180,7 @@ async function verifyOwnerPasswordWithLockout(ownerId, currentPassword) {
     const msg =
       failures >= MAX_PASSWORD_FAILURES
         ? `Too many incorrect password attempts. Locked for ${LOCK_MINUTES} minutes.`
-        : "Incorrect Owner password.";
+        : "Incorrect Admin password.";
     throw new AppError(msg, status);
   }
 
@@ -329,7 +329,7 @@ async function requestPaymentMethodChange({ ownerId, method, payload = {}, qrFil
         requestedAt: pendingDoc.createdAt,
       });
 
-      const allOwners = await User.find({ role: "owner", isBlocked: false }).select("name email").lean();
+      const allOwners = await User.find({ role: "admin", "adminPermissions.canManagePaymentSettings": true, isBlocked: false }).select("name email").lean();
       for (const otherOwner of allOwners) {
         await sendPaymentSettingAlertEmail(otherOwner, {
           actorName: owner.name,
@@ -428,7 +428,7 @@ async function confirmPaymentMethodChange(rawToken, actorUser = null, reqMeta = 
 
   await recordAuditLog({
     actor: actor || pending.requestedBy,
-    actorRole: actor?.role || "owner",
+    actorRole: actor?.role || "admin",
     actorEmail: actor?.email || pending.requestedByEmail,
     action: "payment_setting.confirmed",
     targetType: "PaymentSettings",
@@ -468,7 +468,7 @@ async function revokePaymentMethodChange(rawToken, reqMeta = {}) {
   // Lock payment settings & owner accounts until security review clears it.
   await Settings.updateMany({}, { $set: { paymentSettingsLocked: true } });
   await User.updateMany(
-    { role: "owner" },
+    { role: "admin", "adminPermissions.canManagePaymentSettings": true },
     {
       $set: {
         paymentSettingsLocked: true,
@@ -481,7 +481,7 @@ async function revokePaymentMethodChange(rawToken, reqMeta = {}) {
 
   await recordAuditLog({
     actor: pending.requestedBy,
-    actorRole: "owner",
+    actorRole: "admin",
     actorEmail: pending.requestedByEmail,
     action: "payment_setting.revoked_and_locked",
     targetType: "PaymentSettings",
@@ -490,7 +490,7 @@ async function revokePaymentMethodChange(rawToken, reqMeta = {}) {
     userAgent: reqMeta.userAgent,
     oldValueMasked: pending.oldValueMasked,
     newValueMasked: pending.newValueMasked,
-    note: "Owner clicked 'This wasn't me' security revocation link",
+    note: "Admin clicked 'This wasn't me' security revocation link",
     metadata: { method: pending.method, previousStatus: pending.status },
   });
 
