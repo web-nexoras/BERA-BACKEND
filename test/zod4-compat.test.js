@@ -75,6 +75,42 @@ test('legacy environment names are accepted by the env config', (t) => {
   });
 });
 
+test('MAIL_FROM with display name and angle brackets parses EMAIL_FROM and EMAIL_FROM_NAME', (t) => {
+  const isolatedCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'bera-env-mailfrom-'));
+  t.after(() => fs.rmSync(isolatedCwd, { recursive: true, force: true }));
+  const envModule = path.resolve(__dirname, '../src/config/env.js');
+  const childEnv = {
+    PATH: process.env.PATH,
+    NODE_ENV: 'test',
+    MONGODB_URI: 'mongodb://127.0.0.1/test',
+    JWT_ACCESS_SECRET: 'a'.repeat(40),
+    JWT_REFRESH_SECRET: 'b'.repeat(40),
+    CLOUDINARY_CLOUD_NAME: 'test-cloud',
+    CLOUDINARY_API_KEY: 'test-key',
+    CLOUDINARY_API_SECRET: 'test-secret',
+    BREVO_API_KEY: 'xkeysib-test-key',
+    MAIL_FROM: '"BERA E-Commerce" <webnexoras.bd@gmail.com>',
+    SSLCOMMERZ_STORE_ID: 'test-store',
+    SSLCOMMERZ_STORE_PASS: 'test-pass',
+  };
+  const script = `const env = require(${JSON.stringify(envModule)}); process.stdout.write(JSON.stringify({
+    emailFrom: env.EMAIL_FROM,
+    emailFromName: env.EMAIL_FROM_NAME,
+    provider: env.EMAIL_PROVIDER_SELECTED
+  }))`;
+  const result = spawnSync(process.execPath, ['-e', script], {
+    cwd: isolatedCwd,
+    env: childEnv,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    emailFrom: 'webnexoras.bd@gmail.com',
+    emailFromName: 'BERA E-Commerce',
+    provider: 'brevo',
+  });
+});
+
 test('Zod 4 validation keeps custom required and invalid-value messages', () => {
   const productResult = createProductSchema.safeParse({});
   assert.equal(productResult.success, false);

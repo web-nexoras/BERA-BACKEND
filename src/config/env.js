@@ -23,7 +23,7 @@ const LEGACY_ALIASES = {
   SSLCOMMERZ_CANCEL_URL: ['SSL_CANCEL_URL'],
   ADMIN_DEFAULT_EMAIL: ['NOTIFY_EMAIL'],
   EMAIL_PROVIDER: ['MAIL_PROVIDER'],
-  EMAIL_FROM: ['MAIL_FROM_ADDRESS', 'SENDER_EMAIL'],
+  EMAIL_FROM: ['MAIL_FROM', 'MAIL_FROM_ADDRESS', 'SENDER_EMAIL'],
   BREVO_API_KEY: ['BREVO_KEY', 'SENDINBLUE_API_KEY'],
 };
 
@@ -33,6 +33,24 @@ for (const [canonical, legacyNames] of Object.entries(LEGACY_ALIASES)) {
     if (matched) process.env[canonical] = process.env[matched];
   }
 }
+
+// Parse sender formats like `"BERA E-Commerce" <webnexoras.bd@gmail.com>` into pure email + display name.
+function parseSenderAddress(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value) return { name: '', email: '' };
+  const angleMatch = value.match(/^(?:"([^"]*)"|'([^']*)'|([^<]*?))?\s*<([^>]+)>$/);
+  if (angleMatch) {
+    const displayName = (angleMatch[1] ?? angleMatch[2] ?? angleMatch[3] ?? '').trim().replace(/^["']|["']$/g, '');
+    return { name: displayName, email: angleMatch[4].trim() };
+  }
+  return { name: '', email: value };
+}
+
+const parsedMailFrom = parseSenderAddress(process.env.EMAIL_FROM || process.env.MAIL_FROM);
+if (parsedMailFrom.email) {
+  process.env.EMAIL_FROM = parsedMailFrom.email;
+}
+const resolvedFromName = process.env.EMAIL_FROM_NAME || parsedMailFrom.name || '';
 
 const URL_ENV_VARS = [
   'APP_URL',
@@ -191,6 +209,7 @@ env.isAllowedOrigin = (origin) => {
   return false;
 };
 
+env.EMAIL_FROM_NAME = resolvedFromName || 'BERA FASHION';
 env.EMAIL_PROVIDER_SELECTED = env.EMAIL_PROVIDER === 'auto'
   ? (env.BREVO_API_KEY ? 'brevo' : 'smtp')
   : env.EMAIL_PROVIDER;

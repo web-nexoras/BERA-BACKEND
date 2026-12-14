@@ -59,7 +59,7 @@ function getSender() {
   if (!email) {
     throw new Error('EMAIL_FROM is not configured. Set it to a verified sender address.');
   }
-  return { name: 'BERA FASHION', email };
+  return { name: env.EMAIL_FROM_NAME || 'BERA FASHION', email };
 }
 
 function normalizeRecipient(to) {
@@ -411,21 +411,72 @@ async function sendDailyReportEmail(adminEmail, reportData) {
 // Used by `npm run email:check` to verify credentials before deploying.
 async function checkConfiguration() {
   const from = getSender();
-
-  if (provider === 'smtp') {
-    await smtpTransport.verify();
-  } else {
-    await axios.get(BREVO_ACCOUNT_URL, {
-      headers: { 'api-key': env.BREVO_API_KEY },
-      timeout: REQUEST_TIMEOUT_MS,
-    });
-  }
-
-  return {
+  const report = {
     provider,
     from: from.email,
+    fromName: from.name,
     host: provider === 'smtp' ? `${env.SMTP_HOST}:${env.SMTP_PORT}` : 'api.brevo.com',
+    brevo: { configured: hasBrevoCredentials, ok: false },
+    smtp: { configured: hasSmtpCredentials, ok: false, host: `${env.SMTP_HOST}:${env.SMTP_PORT}` },
   };
+
+  if (hasBrevoCredentials) {
+    try {
+      const resp = await axios.get(BREVO_ACCOUNT_URL, {
+        headers: { 'api-key': env.BREVO_API_KEY },
+        timeout: REQUEST_TIMEOUT_MS,
+      });
+      report.brevo = {
+        configured: true,
+        ok: true,
+        accountEmail: resp.data?.email || undefined,
+      };
+    } catch (error) {
+      const status = error.response?.status;
+      const errCode = error.response?.data?.code;
+      const msg = error.response?.data?.message || error.message;
+      // Scoped transactional API keys authenticate (not 401) and return 403 permission_denied on /v3/account.
+      if (status === 403 && (errCode === 'permission_denied' || /not authorized for resource/i.test(String(msg)))) {
+        report.brevo = {
+          configured: true,
+          ok: true,
+          scope: 'transactional-email-only',
+        };
+      } else {
+        report.brevo = {
+          configured: true,
+          ok: false,
+          error: msg,
+        };
+      }
+    }
+  }
+
+  if (hasSmtpCredentials) {
+    try {
+      await smtpTransport.verify();
+      report.smtp = {
+        configured: true,
+        ok: true,
+        host: `${env.SMTP_HOST}:${env.SMTP_PORT}`,
+        user: env.SMTP_USER,
+      };
+    } catch (error) {
+      report.smtp = {
+        configured: true,
+        ok: false,
+        host: `${env.SMTP_HOST}:${env.SMTP_PORT}`,
+        error: error.message,
+      };
+    }
+  }
+
+  const activeResult = provider === 'smtp' ? report.smtp : report.brevo;
+  if (!activeResult.ok) {
+    throw new Error(activeResult.error || `Primary provider "${provider}" is not properly configured.`);
+  }
+
+  return report;
 }
 
 function getProvider() {
@@ -434,6 +485,9 @@ function getProvider() {
 
 module.exports = {
   sendEmail,
+  sendViaBrevo,
+  sendViaSmtp,
+  getSender,
   sendVerificationEmail,
   sendVerificationOtpEmail,
   sendPasswordResetEmail,
