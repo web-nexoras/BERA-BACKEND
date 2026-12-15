@@ -102,7 +102,7 @@ test('profile APIs: bio update, avatar upload/replace/delete, oversize/type reje
   await user.save();
   const token = signToken(user);
 
-  // Update bio + name
+  // Update profile.
   const profileRes = await request(app)
     .put('/api/v1/users/profile')
     .set('Authorization', `Bearer ${token}`)
@@ -111,7 +111,7 @@ test('profile APIs: bio update, avatar upload/replace/delete, oversize/type reje
   assert.equal(profileRes.body.data.name, 'Nadia Chowdhury');
   assert.equal(profileRes.body.data.bio, 'Loves cable knit sweaters.');
 
-  // Reject wrong file type
+  // Reject invalid file type.
   const badMimeRes = await request(app)
     .post('/api/v1/users/profile/avatar')
     .set('Authorization', `Bearer ${token}`)
@@ -121,7 +121,7 @@ test('profile APIs: bio update, avatar upload/replace/delete, oversize/type reje
     });
   assert.equal(badMimeRes.status, 400);
 
-  // Reject oversize (> 2 MB) avatar
+  // Reject oversized avatar.
   const bigRes = await request(app)
     .post('/api/v1/users/profile/avatar')
     .set('Authorization', `Bearer ${token}`)
@@ -131,7 +131,7 @@ test('profile APIs: bio update, avatar upload/replace/delete, oversize/type reje
     });
   assert.equal(bigRes.status, 400);
 
-  // Upload first valid avatar
+  // Upload avatar.
   const avatar1Res = await request(app)
     .post('/api/v1/users/profile/avatar')
     .set('Authorization', `Bearer ${token}`)
@@ -143,7 +143,7 @@ test('profile APIs: bio update, avatar upload/replace/delete, oversize/type reje
   assert.match(avatar1Res.body.data.avatar, /https:\/\/res\.cloudinary\.com/);
   const firstAsset = uploadedAssets[0];
 
-  // Replace avatar deletes old publicId
+  // Replace avatar.
   const avatar2Res = await request(app)
     .post('/api/v1/users/profile/avatar')
     .set('Authorization', `Bearer ${token}`)
@@ -155,7 +155,7 @@ test('profile APIs: bio update, avatar upload/replace/delete, oversize/type reje
   assert.ok(deletedPublicIds.includes(firstAsset));
   const secondAsset = uploadedAssets[1];
 
-  // Delete avatar clears field & destroys asset
+  // Delete avatar.
   const delAvatarRes = await request(app)
     .delete('/api/v1/users/profile/avatar')
     .set('Authorization', `Bearer ${token}`);
@@ -163,7 +163,7 @@ test('profile APIs: bio update, avatar upload/replace/delete, oversize/type reje
   assert.equal(delAvatarRes.body.data.avatar, null);
   assert.ok(deletedPublicIds.includes(secondAsset));
 
-  // Change password enforces current password check
+  // Verify current password.
   const wrongPwRes = await request(app)
     .put('/api/v1/auth/change-password')
     .set('Authorization', `Bearer ${token}`)
@@ -211,14 +211,14 @@ test('product APIs: validation errors, no forced 0 defaults, multi-image reorder
 
   const category = await Category.create({ name: 'Ladies Sweaters', slug: 'ladies-sweaters' });
 
-  // Customer forbidden from creating product
+  // Restrict product creation.
   const unauthRes = await request(app)
     .post('/api/v1/products')
     .set('Authorization', `Bearer ${tokenA}`)
     .send({ name: 'Test', description: 'At least 10 chars', sku: 'NO-AUTH', category: category._id, basePrice: 1200 });
   assert.equal(unauthRes.status, 403);
 
-  // Empty basePrice '' must not coerce to 0
+  // Reject empty base price.
   const emptyPriceRes = await request(app)
     .post('/api/v1/products')
     .set('Authorization', `Bearer ${adminToken}`)
@@ -226,7 +226,7 @@ test('product APIs: validation errors, no forced 0 defaults, multi-image reorder
   assert.equal(emptyPriceRes.status, 400);
   assert.ok(emptyPriceRes.body.errors.some((e) => e.field === 'basePrice'));
 
-  // Create two products
+  // Create products.
   const p1Res = await request(app)
     .post('/api/v1/products')
     .set('Authorization', `Bearer ${adminToken}`)
@@ -255,7 +255,7 @@ test('product APIs: validation errors, no forced 0 defaults, multi-image reorder
   assert.equal(p2Res.status, 201);
   const p2Id = p2Res.body.data._id;
 
-  // Variant omits optional costPrice & weight (no forced 0!)
+  // Keep optional variant fields unset.
   const varRes = await request(app)
     .post(`/api/v1/products/${p1Id}/variants`)
     .set('Authorization', `Bearer ${adminToken}`)
@@ -267,7 +267,17 @@ test('product APIs: validation errors, no forced 0 defaults, multi-image reorder
   assert.equal(savedVar.costPrice, undefined);
   assert.equal(savedVar.weight, undefined);
 
-  // Upload 2 images, reorder, replace, delete
+  const variantUpdate = await request(app)
+    .put(`/api/v1/products/${p1Id}/variants/${savedVar._id}`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ price: 2100, regularPrice: 2400, color: 'Navy Blue', colorCode: '#1B2A4A' });
+  assert.equal(variantUpdate.status, 200, JSON.stringify(variantUpdate.body));
+  assert.equal(variantUpdate.body.data.price, 2100);
+  assert.equal(variantUpdate.body.data.regularPrice, 2400);
+  assert.equal(variantUpdate.body.data.color, 'Navy Blue');
+  assert.equal(variantUpdate.body.data.stock, 12, 'variant detail edits must leave inventory stock unchanged');
+
+  // Manage product images.
   const imgUpload = await request(app)
     .post(`/api/v1/products/${p1Id}/images`)
     .set('Authorization', `Bearer ${adminToken}`)
@@ -292,7 +302,7 @@ test('product APIs: validation errors, no forced 0 defaults, multi-image reorder
   assert.equal(replaceRes.status, 200);
   assert.ok(deletedPublicIds.includes(img1.publicId));
 
-  // Toggle status
+  // Toggle product status.
   const statusRes = await request(app)
     .patch(`/api/v1/products/${p1Id}/status`)
     .set('Authorization', `Bearer ${adminToken}`)
@@ -300,7 +310,7 @@ test('product APIs: validation errors, no forced 0 defaults, multi-image reorder
   assert.equal(statusRes.status, 200);
   assert.equal(statusRes.body.data.status, 'active');
 
-  // Bulk delete both
+  // Bulk delete products.
   const bulkRes = await request(app)
     .post('/api/v1/products/bulk-delete')
     .set('Authorization', `Bearer ${adminToken}`)
@@ -309,7 +319,7 @@ test('product APIs: validation errors, no forced 0 defaults, multi-image reorder
   assert.equal(bulkRes.body.data.deleted.length, 2);
   assert.equal(await Product.countDocuments({ _id: { $in: [p1Id, p2Id] }, isDeleted: false }), 0);
 
-  // Tenant isolation: Customer B cannot access Customer A order
+  // Enforce customer isolation.
   const orderA = await Order.create({
     orderNumber: 'ORD-ISO-1',
     user: customerA._id,

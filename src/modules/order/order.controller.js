@@ -69,6 +69,11 @@ const softHideMyOrder = asyncHandler(async (req, res) => {
   return successResponse(res, 'Order removed from your list.', order);
 });
 
+const deleteMyCancelledOrder = asyncHandler(async (req, res) => {
+  const result = await orderService.deleteMyCancelledOrder(req.user.id, req.params.orderId, req.body.reason);
+  return successResponse(res, 'Cancelled order deleted from your account.', result);
+});
+
 const getAllOrders = asyncHandler(async (req, res) => {
   const { orders, pagination } = await orderService.getAdminOrders(req.query);
   return paginatedResponse(res, 'Orders retrieved successfully', orders, pagination);
@@ -144,6 +149,7 @@ module.exports = {
   cancelMyOrder,
   changePaymentMethod,
   softHideMyOrder,
+  deleteMyCancelledOrder,
   getAllOrders,
   getOrderById,
   updateOrderStatus,

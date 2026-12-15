@@ -31,19 +31,19 @@ async function runClearOtps() {
   try {
     const now = new Date();
 
-    // Clear expired password reset tokens
+    // Clear expired reset tokens.
     const resetResult = await User.updateMany(
       { passwordResetTokenExpires: { $lt: now } },
       { $unset: { passwordResetToken: '', passwordResetTokenExpires: '' } },
     );
 
-    // Clear expired email verification tokens
+    // Clear expired verification tokens.
     const verifyResult = await User.updateMany(
       { emailVerificationTokenExpires: { $lt: now }, isEmailVerified: false },
       { $unset: { emailVerificationToken: '', emailVerificationTokenExpires: '' } },
     );
 
-    // Clear OTP keys from Redis
+    // Clear Redis OTPs.
     const otpCleared = await delByPattern('otp:*');
 
     logger.info(

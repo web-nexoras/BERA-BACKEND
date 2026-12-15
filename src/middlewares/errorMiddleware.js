@@ -48,7 +48,7 @@ function handleJWTExpiredError() {
   return new AppError('Your token has expired. Please log in again.', StatusCodes.UNAUTHORIZED);
 }
 
-// Register after routes; Express requires four arguments.
+// Register after routes.
 function errorMiddleware(err, req, res, next) { // eslint-disable-line no-unused-vars
   let error = err;
 
@@ -87,7 +87,7 @@ function errorMiddleware(err, req, res, next) { // eslint-disable-line no-unused
     return errorResponse(res, error.message, error.statusCode, error.errors);
   }
 
-  // Hide error details in production.
+  // Hide production details.
   const message =
     process.env.NODE_ENV === 'production'
       ? 'Something went wrong. Please try again later.'

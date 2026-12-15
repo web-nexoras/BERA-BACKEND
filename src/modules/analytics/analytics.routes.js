@@ -9,6 +9,8 @@ const { validateBody, validateParams, validateQuery } = require('../../middlewar
 const {
   trackEventSchema,
   overviewQuerySchema,
+  visitorsQuerySchema,
+  topProductsQuerySchema,
   productIdParamSchema,
 } = require('./analytics.validation');
 const env = require('../../config/env');
@@ -39,6 +41,9 @@ router.get(
   validateQuery(overviewQuerySchema),
   analyticsController.getAdminOverview,
 );
+
+router.get('/admin/visitors', authenticate, isStaffOrAdmin, validateQuery(visitorsQuerySchema), analyticsController.getAdminVisitors);
+router.get('/admin/top-products', authenticate, isStaffOrAdmin, validateQuery(topProductsQuerySchema), analyticsController.getAdminTopProducts);
 
 router.get(
   '/admin/products/:productId',

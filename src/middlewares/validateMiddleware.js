@@ -13,8 +13,7 @@ function formatZodErrors(zodError) {
 }
 
 /**
- * Builds an Express middleware that validates `req[target]` against a Zod schema
- * and replaces `req[target]` with the parsed/sanitized value.
+ * Validate and sanitize a request field.
  */
 function createValidator(target, schema) {
   return function validationMiddleware(req, res, next) {

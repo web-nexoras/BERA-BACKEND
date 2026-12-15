@@ -49,7 +49,7 @@ const PAYMENT_STATUSES = Object.freeze({
   OVERPAID: "overpaid",
   COD_PENDING: "cod_pending",
   COD_COLLECTED: "cod_collected",
-  PENDING: "pending", // legacy alias supported in transition checks
+  PENDING: "pending", // Legacy alias.
   REFUNDED: "refunded",
   PARTIAL_REFUND: "partial_refund",
 });

@@ -18,7 +18,7 @@ router.delete('/', cartController.clearCart);
 router.post('/coupon', validateBody(applyCouponSchema), cartController.applyCoupon);
 router.delete('/coupon', cartController.removeCoupon);
 
-// Merge guest cart into user cart on login.
+// Merge guest cart on login.
 router.post('/merge', authenticate, attachSession, cartController.mergeCart);
 
 module.exports = router;

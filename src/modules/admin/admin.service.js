@@ -51,7 +51,7 @@ async function getDashboardStats() {
     totalProducts, lowStockVariants, outOfStockVariants,
   };
 
-  await set(cacheKey, stats, 300); // 5-minute cache
+  await set(cacheKey, stats, 300); // Five-minute cache.
   return stats;
 }
 

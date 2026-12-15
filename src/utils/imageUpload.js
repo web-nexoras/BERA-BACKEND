@@ -6,7 +6,7 @@ const { StatusCodes } = require("http-status-codes");
 const AppError = require("../utils/AppError");
 const { uploadImage, deleteImage } = require("../config/cloudinary");
 
-const DEFAULT_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
+const DEFAULT_MAX_BYTES = 2 * 1024 * 1024; // 2 MB.
 
 const FORMAT_INFO = {
   jpeg: { mime: "image/jpeg", ext: "jpg" },
@@ -17,18 +17,18 @@ const FORMAT_INFO = {
 function detectMagicByteFormat(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
 
-  // Quickly reject SVG/XML text payloads even if disguised with .png/.jpg extension.
+  // Reject disguised SVG/XML.
   const headText = buffer.subarray(0, 256).toString("utf8").trimStart().toLowerCase();
   if (headText.startsWith("<svg") || headText.startsWith("<?xml") || headText.includes("<svg")) {
     return null;
   }
 
-  // JPEG: FF D8 FF
+  // JPEG signature.
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
     return "jpeg";
   }
 
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  // PNG signature.
   if (
     buffer[0] === 0x89 &&
     buffer[1] === 0x50 &&
@@ -42,7 +42,7 @@ function detectMagicByteFormat(buffer) {
     return "png";
   }
 
-  // WebP: RIFF....WEBP
+  // WebP signature.
   if (
     buffer.subarray(0, 4).toString("ascii") === "RIFF" &&
     buffer.subarray(8, 12).toString("ascii") === "WEBP"
@@ -92,7 +92,7 @@ async function sanitizeAndReencodeImage(buffer, options = {}) {
     throw new AppError("Image dimensions are invalid.", StatusCodes.BAD_REQUEST);
   }
 
-  // Re-encode server-side without withMetadata() so EXIF, XMP, comments, and trailing payloads are stripped.
+  // Re-encode to strip metadata and trailing data.
   let pipeline = sharp(buffer).rotate().resize({
     width: maxDimension,
     height: maxDimension,

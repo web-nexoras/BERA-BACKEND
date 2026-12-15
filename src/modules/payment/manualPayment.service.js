@@ -95,7 +95,7 @@ async function submitManualPayment({ userId, orderId, provider, trxId: rawTrxId,
     throw new AppError("Please provide a valid Bangladeshi sender mobile number (01[3-9]XXXXXXXX).", StatusCodes.BAD_REQUEST);
   }
 
-  // Enforce global TrxID uniqueness cleanly before uploading screenshot
+  // Check TrxID before upload.
   const duplicate = await PaymentAttempt.findOne({ provider, trxId }).lean();
   if (duplicate) {
     throw new AppError(
@@ -112,7 +112,7 @@ async function submitManualPayment({ userId, orderId, provider, trxId: rawTrxId,
     screenshotPublicId = uploaded.publicId;
   }
 
-  // Expected amount is strictly computed server-side (supports remaining balance for partial payments or advance shipping for COD)
+  // Calculate amount server-side.
   const remainingBalance = Number(order.balanceDue || 0) > 0
     ? Number(order.balanceDue)
     : Number(order.pricing.total);
@@ -379,7 +379,7 @@ async function verifyManualPaymentByAdmin({ adminId, orderId, action, receivedAm
     return { order: updatedOrder, attempt };
   }
 
-  // Verify received amount entered by Admin against remaining order balance
+  // Check amount against balance.
   const receivedNum = Number(receivedAmount);
   if (!Number.isFinite(receivedNum) || receivedNum <= 0) {
     throw new AppError("Enter the actual amount received (> 0 BDT).", StatusCodes.BAD_REQUEST);

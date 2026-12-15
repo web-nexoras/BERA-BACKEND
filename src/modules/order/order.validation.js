@@ -6,7 +6,6 @@ const { assertNoRawCardFields } = require('../../services/payments/paymentProvid
 const {
   ORDER_STATUS_LIST,
   PAYMENT_STATUS_LIST,
-  PAYMENT_METHODS,
 } = require('../../constants/orderStateMachine');
 
 const ORDER_STATUSES = ORDER_STATUS_LIST;
@@ -50,7 +49,7 @@ const checkoutSchema = z
   .object({
     shippingAddress: shippingAddressSchema,
     paymentMethod: requiredEnum(
-      PAYMENT_METHODS,
+      ['cod'],
       'Payment method is required',
       'Unsupported payment method',
     ),
@@ -118,7 +117,7 @@ const codOtpVerifySchema = z.object({
 });
 
 const changePaymentMethodSchema = z.object({
-  paymentMethod: requiredEnum(['cod', 'bkash', 'nagad', 'rocket'], 'Payment method is required', 'Unsupported payment method'),
+  paymentMethod: requiredEnum(['cod'], 'Payment method is required', 'Unsupported payment method'),
 });
 
 const ownerDeleteOrderSchema = z.object({

@@ -1,14 +1,7 @@
 'use strict';
 
 /**
- * Email Delivery Service
- * ----------------------
- * Supports two email providers (selected once at startup in `src/config/env.js`):
- *   1. Brevo HTTP API — used when `BREVO_API_KEY` is configured (or `EMAIL_PROVIDER=brevo`).
- *   2. SMTP           — used otherwise (Gmail App Password or any standard SMTP server).
- *
- * Includes full HTML5 document layout, plain-text multipart parity, Reply-To,
- * and transactional headers to minimize false-positive spam filtering.
+ * Send email through Brevo or SMTP.
  */
 
 const nodemailer = require('nodemailer');
@@ -40,7 +33,7 @@ function createSmtpTransport(port = env.SMTP_PORT) {
   });
 }
 
-// Gmail App Passwords are often pasted with spaces; strip whitespace so SMTP auth succeeds.
+// Remove spaces from Gmail app passwords.
 const smtpTransport = createSmtpTransport(env.SMTP_PORT);
 const smtpSslFallbackTransport = env.SMTP_PORT !== 465 ? createSmtpTransport(465) : null;
 
@@ -165,7 +158,7 @@ function isSmtpNetworkError(error) {
 }
 
 /**
- * Sends a single email using the active provider (`brevo` or `smtp`) with resilient fallbacks.
+ * Send email through the active provider.
  */
 async function sendEmail({ to, subject, html, text }) {
   const from = getSender();
@@ -599,7 +592,7 @@ async function sendOrderExpiredEmail(user, order) {
 /* Diagnostics                                                                */
 /* -------------------------------------------------------------------------- */
 
-// Used by `npm run email:check` to verify credentials before deploying.
+// Verify credentials before deploy.
 async function checkConfiguration() {
   const from = getSender();
   const report = {
@@ -626,7 +619,7 @@ async function checkConfiguration() {
       const status = error.response?.status;
       const errCode = error.response?.data?.code;
       const msg = error.response?.data?.message || error.message;
-      // Scoped transactional API keys authenticate (not 401) and return 403 permission_denied on /v3/account.
+      // Scoped keys return 403 on /v3/account.
       if (status === 403 && (errCode === 'permission_denied' || /not authorized for resource/i.test(String(msg)))) {
         report.brevo = {
           configured: true,

@@ -10,10 +10,10 @@ const logger = require('../utils/logger');
 const env = require('../config/env');
 
 const LOCK_KEY = 'lock:job:orderCleanup';
-const LOCK_TTL = 55; // seconds (shorter than shortest cron interval)
+const LOCK_TTL = 55; // seconds
 
 async function acquireLock() {
-  if (!isAvailable()) return true; // allow if Redis unavailable
+  if (!isAvailable()) return true; // Allow without Redis.
   try {
     const result = await redisClient.set(LOCK_KEY, '1', 'EX', LOCK_TTL, 'NX');
     return result === 'OK';

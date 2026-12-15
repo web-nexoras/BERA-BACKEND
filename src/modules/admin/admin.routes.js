@@ -39,13 +39,13 @@ const paymentSecurityLimiter = rateLimit({
   message: { success: false, message: 'Too many payment settings requests. Please wait 15 minutes.' },
 });
 
-// Token-authenticated email link endpoints (single-use / cryptographic SHA-256 tokens)
+// Single-use email token links.
 router.get('/payment-settings/confirm', paymentSecurityLimiter, optionalAuth, adminController.confirmPaymentMethodChange);
 router.post('/payment-settings/confirm', paymentSecurityLimiter, optionalAuth, adminController.confirmPaymentMethodChange);
 router.get('/payment-settings/revoke', paymentSecurityLimiter, optionalAuth, adminController.revokePaymentMethodChange);
 router.post('/payment-settings/revoke', paymentSecurityLimiter, optionalAuth, adminController.revokePaymentMethodChange);
 
-// Admin routes (per-endpoint capabilities further restricted below)
+// Admin routes.
 router.use(authenticate, isStaffOrAdmin);
 
 router.post(

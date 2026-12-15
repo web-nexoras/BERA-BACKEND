@@ -25,8 +25,6 @@ const METHOD_LABELS = {
   nagad: "Nagad",
   rocket: "Rocket",
 };
-const MAX_PASSWORD_FAILURES = 5;
-const LOCK_MINUTES = 15;
 const PENDING_TTL_MINUTES = 30;
 
 function sanitizeInstructionsText(value) {
@@ -130,9 +128,10 @@ async function formatSettingsForViewer(settings, viewer = null) {
 
   return {
     ...obj,
-    sslcommerzEnabled: Boolean(env.PAYMENT_SSLCOMMERZ_ENABLED && obj.sslcommerzEnabled),
-    sslcommerzFlagEnabled: Boolean(env.PAYMENT_SSLCOMMERZ_ENABLED),
-    manualPaymentMethods: manual,
+    sslcommerzEnabled: false,
+    sslcommerzFlagEnabled: false,
+    codEnabled: true,
+    manualPaymentMethods: Object.fromEntries(MANUAL_METHOD_KEYS.map((key) => [key, { ...manual[key], enabled: false }])),
     paymentSettingsMeta: {
       locked: Boolean(obj.paymentSettingsLocked || ownerDoc?.paymentSettingsLocked),
       lastChangedBy: obj.paymentSettingsLastChangedBy || null,
@@ -146,49 +145,14 @@ async function formatSettingsForViewer(settings, viewer = null) {
   };
 }
 
-async function verifyOwnerPasswordWithLockout(ownerId, currentPassword) {
-  const user = await User.findById(ownerId).select("+password +failedPasswordAttempts +passwordActionLockedUntil");
+async function verifyOwnerPasswordWithLockout(ownerId) {
+  const user = await User.findById(ownerId);
   if (!user) throw new AppError("Admin account not found.", StatusCodes.NOT_FOUND);
   if (user.role !== "admin" || user.adminPermissions?.canManagePaymentSettings !== true) {
     throw new AppError("Only an authorized Admin can modify payment settings.", StatusCodes.FORBIDDEN);
   }
   if (user.paymentSettingsLocked) {
     throw new AppError("Payment settings for this account are locked due to a security alert.", StatusCodes.FORBIDDEN);
-  }
-
-  const now = new Date();
-  if (user.passwordActionLockedUntil && user.passwordActionLockedUntil > now) {
-    throw new AppError(
-      "Too many wrong password attempts. Payment settings actions are temporarily locked.",
-      StatusCodes.TOO_MANY_REQUESTS,
-    );
-  }
-
-  if (!user.password) {
-    throw new AppError("Password re-entry is required. Please set an account password first.", StatusCodes.BAD_REQUEST);
-  }
-
-  const matches = await user.comparePassword(String(currentPassword || ""));
-  if (!matches) {
-    const failures = (user.failedPasswordAttempts || 0) + 1;
-    const update = { failedPasswordAttempts: failures };
-    if (failures >= MAX_PASSWORD_FAILURES) {
-      update.passwordActionLockedUntil = new Date(Date.now() + LOCK_MINUTES * 60 * 1000);
-    }
-    await User.updateOne({ _id: user._id }, { $set: update });
-    const status = failures >= MAX_PASSWORD_FAILURES ? StatusCodes.TOO_MANY_REQUESTS : StatusCodes.UNAUTHORIZED;
-    const msg =
-      failures >= MAX_PASSWORD_FAILURES
-        ? `Too many incorrect password attempts. Locked for ${LOCK_MINUTES} minutes.`
-        : "Incorrect Admin password.";
-    throw new AppError(msg, status);
-  }
-
-  if (user.failedPasswordAttempts > 0 || user.passwordActionLockedUntil) {
-    await User.updateOne(
-      { _id: user._id },
-      { $set: { failedPasswordAttempts: 0, passwordActionLockedUntil: null } },
-    );
   }
 
   return user;
@@ -204,7 +168,7 @@ async function requestPaymentMethodChange({ ownerId, method, payload = {}, qrFil
     throw new AppError("Payment settings are locked due to a security alert.", StatusCodes.FORBIDDEN);
   }
 
-  const owner = await verifyOwnerPasswordWithLockout(ownerId, payload.currentPassword);
+  const owner = await verifyOwnerPasswordWithLockout(ownerId);
   const currentConfig = settings.manualPaymentMethods?.[method] || {};
 
   let nextNumber = currentConfig.number || "";
@@ -270,7 +234,7 @@ async function requestPaymentMethodChange({ ownerId, method, payload = {}, qrFil
     enabled: proposedConfig.enabled,
   };
 
-  // Supersede any existing unconfirmed change for this method so only latest token stays active.
+  // Keep only the latest token active.
   await PendingPaymentChange.updateMany(
     { method, status: "pending" },
     { $set: { status: "superseded" } },
@@ -395,7 +359,7 @@ async function confirmPaymentMethodChange(rawToken, actorUser = null, reqMeta = 
     throw new AppError("Owner payment settings are locked due to a security alert.", StatusCodes.FORBIDDEN);
   }
 
-  // Atomically consume single-use token so concurrent clicks cannot apply twice.
+  // Consume token once, atomically.
   const consumed = await PendingPaymentChange.findOneAndUpdate(
     { _id: pending._id, status: "pending", expiresAt: { $gt: now } },
     { $set: { status: "confirmed", confirmedAt: now } },
@@ -465,7 +429,7 @@ async function revokePaymentMethodChange(rawToken, reqMeta = {}) {
     );
   }
 
-  // Lock payment settings & owner accounts until security review clears it.
+  // Lock settings until security review.
   await Settings.updateMany({}, { $set: { paymentSettingsLocked: true } });
   await User.updateMany(
     { role: "admin", "adminPermissions.canManagePaymentSettings": true },

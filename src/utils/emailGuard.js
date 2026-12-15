@@ -5,7 +5,7 @@ const { StatusCodes } = require('http-status-codes');
 const AppError = require('./AppError');
 const env = require('../config/env');
 
-// Common disposable / temporary inbox providers blocked from signing up.
+// Block disposable email providers.
 const DISPOSABLE_DOMAINS = new Set([
   '10minutemail.com',
   '10minutemail.net',
@@ -83,8 +83,7 @@ function getDomain(email) {
 }
 
 /**
- * Checks email syntax, typo suggestions, and disposable domain lists.
- * Returns `{ valid: true }` or `{ valid: false, reason: string }`.
+ * Check email format and domain policy.
  */
 function checkEmailPolicy(email) {
   const domain = getDomain(email);
@@ -133,8 +132,7 @@ async function resolveWithTimeout(promise, timeoutMs = 4000) {
 }
 
 /**
- * Verifies the email passes policy checks AND that its domain has valid DNS MX
- * (or A/AAAA) records capable of receiving mail.
+ * Check policy and mail DNS records.
  */
 async function assertDeliverableEmail(email) {
   const policy = checkEmailPolicy(email);
@@ -154,12 +152,12 @@ async function assertDeliverableEmail(email) {
     }
   } catch (err) {
     if (err.message === 'DNS_TIMEOUT') {
-      // Do not fail signup if local DNS resolver is temporarily slow.
+      // Ignore temporary DNS failures.
       return;
     }
   }
 
-  // RFC 5321 allows fallback to A/AAAA records when no MX exists.
+  // Check A/AAAA when MX is absent.
   try {
     const aRecords = await resolveWithTimeout(dns.resolve4(domain));
     if (Array.isArray(aRecords) && aRecords.length > 0) {

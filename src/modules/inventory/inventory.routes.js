@@ -14,7 +14,7 @@ const {
 
 const router = express.Router();
 
-// All inventory routes require an authenticated admin
+// Admin-only routes.
 router.use(authenticate, isAdmin);
 
 router.get('/', validateQuery(inventoryQuerySchema), inventoryController.getInventory);

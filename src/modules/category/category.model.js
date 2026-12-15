@@ -25,7 +25,7 @@ const categorySchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Category",
       default: null,
-    }, // null = top-level
+    }, // Top-level.
     isActive: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },
   },
@@ -46,7 +46,7 @@ categorySchema.virtual("subcategories", {
   options: { sort: { sortOrder: 1, name: 1 } },
 });
 
-// Generate a unique slug from the name.
+// Generate unique slug.
 categorySchema.pre("save", async function () {
   if (!this.isModified("name") && this.slug) return;
 

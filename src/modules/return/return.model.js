@@ -3,7 +3,7 @@
 const mongoose = require("mongoose");
 const { Schema } = mongoose;
 
-// Snapshot the order item for the return record.
+// Preserve returned item details.
 const returnItemSchema = new Schema(
   {
     orderItemId: { type: Schema.Types.ObjectId, required: true },
@@ -61,8 +61,8 @@ const returnSchema = new Schema(
       default: "requested",
     },
     adminNotes: { type: String, trim: true },
-    refundAmount: { type: Number, default: 0, min: 0 }, // BDT, may be partial
-    refundMethod: { type: String, trim: true }, // e.g. 'original_payment', 'bank_transfer'
+    refundAmount: { type: Number, default: 0, min: 0 }, // Partial BDT refund.
+    refundMethod: { type: String, trim: true }, // Refund method.
     inventoryRestockedAt: { type: Date, default: null },
   },
   { timestamps: true, versionKey: false },

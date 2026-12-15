@@ -4,9 +4,7 @@ const { z } = require('zod');
 const { checkEmailPolicy } = require('./emailGuard');
 
 /**
- * Shared Zod Validation Helpers
- * -----------------------------
- * Keeps all module validation files short, consistent, and easy to read.
+ * Shared Zod validation helpers.
  */
 
 const OBJECT_ID_REGEX = /^[a-f\d]{24}$/i;

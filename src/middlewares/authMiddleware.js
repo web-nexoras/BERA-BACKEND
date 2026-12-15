@@ -15,7 +15,7 @@ function extractToken(req) {
   return null;
 }
 
-// Verify the JWT and load the user.
+// Verify JWT and load user.
 async function authenticate(req, res, next) {
   try {
     const token = extractToken(req);
@@ -34,7 +34,7 @@ async function authenticate(req, res, next) {
       return errorResponse(res, 'Invalid authentication token.', StatusCodes.UNAUTHORIZED);
     }
 
-    // Reject deleted or blocked users.
+    // Reject blocked users.
     const user = await User.findById(decoded.id).select('-password -refreshTokens');
 
     if (!user) {
@@ -52,7 +52,7 @@ async function authenticate(req, res, next) {
   }
 }
 
-// Optional auth for public, personalized routes.
+// Optional auth.
 async function optionalAuth(req, res, next) {
   try {
     const token = extractToken(req);

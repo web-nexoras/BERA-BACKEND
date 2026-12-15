@@ -1,6 +1,6 @@
 'use strict';
 
-// Operational errors are safe to expose.
+// Safe client errors.
 class AppError extends Error {
   constructor(message, statusCode, errors = null) {
     super(message);

@@ -82,7 +82,7 @@ async function bootstrap() {
         } catch {}
         process.exit(0);
       });
-      // Force exit after shutdown timeout.
+      // Shutdown timeout.
       setTimeout(() => { logger.error('Forced shutdown after timeout'); process.exit(1); }, 10_000);
     };
 

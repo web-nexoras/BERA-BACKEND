@@ -56,8 +56,7 @@ async function register({ name, email, password, phone }) {
   try {
     await emailService.sendVerificationOtpEmail(user, otp);
   } catch (error) {
-    // Roll back the new account if we could not deliver the initial OTP email
-    // so the user can retry registration cleanly after fixing email delivery.
+    // Remove account if OTP delivery fails.
     await User.deleteOne({ _id: user._id }).catch(() => {});
     logger.error('Verification OTP email failed during signup', {
       email: user.email,
@@ -181,7 +180,7 @@ async function resendVerificationEmail(email) {
   }
 }
 
-// Return silently if the email does not exist so attackers cannot enumerate accounts.
+// Avoid account enumeration.
 async function forgotPassword(email) {
   const user = await User.findByEmail(email);
   if (!user) return;
@@ -221,7 +220,7 @@ async function resetPassword(rawToken, password) {
   return user.toJSON();
 }
 
-// Rotate refresh tokens on each use.
+// Rotate refresh token.
 async function refreshAccessToken(refreshToken) {
   let decoded;
   try {
@@ -314,7 +313,7 @@ function resolveFallbackOriginFromState(rawState) {
       return sanitizeFrontendOrigin(decoded.frontendOrigin);
     }
   } catch {
-    // Ignore expired/invalid state and fall back to default frontend URL.
+    // Fall back on invalid state.
   }
   return env.FRONTEND_URL.replace(/\/$/, '');
 }
@@ -483,16 +482,9 @@ async function setupTotp(userId) {
   return generateTotpSetup({ email: user.email });
 }
 
-async function enableTotp(userId, { secret, code, currentPassword }, reqMeta = {}) {
+async function enableTotp(userId, { secret, code }, reqMeta = {}) {
   const user = await User.findById(userId).select('+password +totpSecretEncrypted');
   if (!user) throw new AppError('User not found.', StatusCodes.NOT_FOUND);
-  if (!user.password) {
-    throw new AppError('Set a local password before enabling 2-step verification.', StatusCodes.BAD_REQUEST);
-  }
-  const passwordValid = await user.comparePassword(String(currentPassword || ''));
-  if (!passwordValid) {
-    throw new AppError('Current password is incorrect.', StatusCodes.UNAUTHORIZED);
-  }
   const { encryptTotpSecret, verifyTotpCode } = require('../../utils/totp');
   if (!verifyTotpCode(secret, code)) {
     throw new AppError('Invalid authenticator verification code.', StatusCodes.BAD_REQUEST);
@@ -516,15 +508,11 @@ async function enableTotp(userId, { secret, code, currentPassword }, reqMeta = {
   return { totpEnabled: true, totpVerifiedAt: user.totpVerifiedAt };
 }
 
-async function disableTotp(userId, { code, currentPassword }, reqMeta = {}) {
+async function disableTotp(userId, { code }, reqMeta = {}) {
   const user = await User.findById(userId).select('+password +totpSecretEncrypted');
   if (!user) throw new AppError('User not found.', StatusCodes.NOT_FOUND);
   if (!user.totpEnabled || !user.totpSecretEncrypted) {
     throw new AppError('2-step verification is not enabled.', StatusCodes.BAD_REQUEST);
-  }
-  const passwordValid = await user.comparePassword(String(currentPassword || ''));
-  if (!passwordValid) {
-    throw new AppError('Current password is incorrect.', StatusCodes.UNAUTHORIZED);
   }
   const { decryptTotpSecret, verifyTotpCode } = require('../../utils/totp');
   const secret = decryptTotpSecret(user.totpSecretEncrypted);

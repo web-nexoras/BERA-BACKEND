@@ -9,18 +9,18 @@ const shippingZoneSchema = new mongoose.Schema(
       required: [true, "Zone name is required"],
       trim: true,
       unique: true,
-    }, // e.g. "Inside Dhaka"
-    districts: { type: [String], default: [] }, // districts covered by this zone
+    }, // Zone name.
+    districts: { type: [String], default: [] }, // Covered districts.
     charge: {
       type: Number,
       required: [true, "Shipping charge is required"],
       min: [0, "Charge cannot be negative"],
-    }, // BDT
+    }, // BDT.
     estimatedDays: {
       type: String,
       required: [true, "Estimated delivery days is required"],
       trim: true,
-    }, // e.g. "1-2 days"
+    }, // Delivery estimate.
     isActive: { type: Boolean, default: true },
   },
   {

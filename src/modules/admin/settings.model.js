@@ -42,13 +42,13 @@ const settingsSchema = new mongoose.Schema(
     storeAddress: { type: String, default: "", trim: true },
     currency: { type: String, default: "BDT", trim: true, uppercase: true },
 
-    // Shipping configuration (Dhaka = 80 BDT, outside = 150 BDT by default; editable in Admin > Settings)
+    // Shipping settings.
     deliveryChargeInsideDhaka: { type: Number, default: 80, min: 0 },
     deliveryChargeOutsideDhaka: { type: Number, default: 150, min: 0 },
     insideDhakaDistricts: { type: [String], default: () => ["Dhaka"] },
     insideDhakaAreas: { type: [String], default: () => [] },
 
-    // Payment toggles & Owner-configured manual payment methods (unseeded / empty by default)
+    // Payment settings.
     sslcommerzEnabled: { type: Boolean, default: false },
     codEnabled: { type: Boolean, default: true },
     manualPaymentMethods: {
@@ -62,13 +62,13 @@ const settingsSchema = new mongoose.Schema(
     paymentSettingsLastChangedByEmail: { type: String, default: "", trim: true, lowercase: true },
     paymentSettingsLastChangedAt: { type: Date, default: null },
 
-    // Legacy field retained only when PAYMENT_SSLCOMMERZ_ENABLED=true (no seeded fake/default providers)
+    // Legacy SSLCommerz setting.
     mobileBankingProviders: {
       type: [mobileProviderSchema],
       default: () => [],
     },
 
-    // Manual verification, expiry & COD abuse protection controls
+    // Payment and COD controls.
     manualPaymentWindowHours: { type: Number, default: 24, min: 1, max: 168 },
     maxManualPaymentAttempts: { type: Number, default: 5, min: 1, max: 20 },
     codRequireFirstOrderOtp: { type: Boolean, default: false },
@@ -87,7 +87,7 @@ const settingsSchema = new mongoose.Schema(
   },
 );
 
-// Keep a single settings document.
+// Keep one settings document.
 settingsSchema.statics.getSettings = async function () {
   let settings = await this.findOne();
   if (!settings) settings = await this.create({});

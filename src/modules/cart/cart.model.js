@@ -3,7 +3,7 @@
 const mongoose = require("mongoose");
 const { Schema } = mongoose;
 
-// Snapshot item details so cart display survives product edits.
+// Preserve cart item details.
 const cartItemSchema = new Schema(
   {
     product: {

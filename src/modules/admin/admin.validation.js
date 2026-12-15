@@ -42,8 +42,7 @@ const updateSettingsSchema = requireAtLeastOneField(
       deliveryChargeOutsideDhaka: z.coerce.number().nonnegative().optional(),
       insideDhakaDistricts: z.array(z.string().trim().min(1).max(80)).max(64).optional(),
       insideDhakaAreas: z.array(z.string().trim().min(1).max(80)).max(200).optional(),
-      sslcommerzEnabled: z.boolean().optional(),
-      codEnabled: z.boolean().optional(),
+      // Legacy checkout switches are fixed.
       manualPaymentWindowHours: z.coerce.number().int().min(1).max(168).optional(),
       maxManualPaymentAttempts: z.coerce.number().int().min(1).max(20).optional(),
       codRequireFirstOrderOtp: z.boolean().optional(),

@@ -9,7 +9,7 @@ const {
 } = require("../../constants/orderStateMachine");
 const { Schema } = mongoose;
 
-// Snapshot details so the order remains self-contained.
+// Preserve order details.
 const orderItemSchema = new Schema(
   {
     product: { type: Schema.Types.ObjectId, ref: "Product" },
@@ -21,7 +21,7 @@ const orderItemSchema = new Schema(
     sku: { type: String, trim: true },
     quantity: { type: Number, required: true, min: 1 },
     price: { type: Number, required: true, min: 0 },
-    totalPrice: { type: Number, required: true, min: 0 }, // quantity × price
+    totalPrice: { type: Number, required: true, min: 0 }, // Quantity × price.
   },
   { _id: true },
 );
@@ -79,7 +79,7 @@ const statusHistorySchema = new Schema(
 
 const orderSchema = new Schema(
   {
-    orderNumber: { type: String, unique: true, trim: true }, // auto-generated BERA-YYMMDD-0001
+    orderNumber: { type: String, unique: true, trim: true }, // Generated order number.
     user: {
       type: Schema.Types.ObjectId,
       ref: "User",
@@ -133,11 +133,11 @@ const orderSchema = new Schema(
     manualSubmissionAttempts: { type: Number, default: 0, min: 0 },
     statusHistory: [statusHistorySchema],
     shipping: { type: shippingInfoSchema, default: () => ({}) },
-    notes: { type: String, trim: true }, // customer note at checkout
-    adminNotes: { type: String, trim: true }, // internal admin note
+    notes: { type: String, trim: true }, // Customer note.
+    adminNotes: { type: String, trim: true }, // Admin note.
     cancelReason: { type: String, trim: true },
     isReturnable: { type: Boolean, default: true },
-    returnDeadline: { type: Date }, // deliveredAt + 7 days
+    returnDeadline: { type: Date }, // Seven days after delivery.
     isSeen: { type: Boolean, default: false },
     seenAt: { type: Date, default: null },
     seenBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

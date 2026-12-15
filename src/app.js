@@ -23,7 +23,7 @@ app.set('trust proxy', env.TRUST_PROXY);
 
 app.use(helmet());
 
-// Return a predictable client error for disallowed browser origins.
+// Reject disallowed origins.
 app.use((req, res, next) => {
   const origin = req.get('Origin');
   if (origin && !env.isAllowedOrigin(origin)) {
@@ -65,7 +65,7 @@ const generalLimiter = rateLimit({
   message: { success: false, message: 'Too many requests from this IP, please try again later.' },
 });
 
-// Stricter auth rate limit.
+// Auth rate limit.
 const authLimiter = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   max: env.AUTH_RATE_LIMIT_MAX,
@@ -113,7 +113,7 @@ if (env.SWAGGER_ENABLED) {
 app.use('/api/v1', apiRoutes);
 app.use('/api/admin', require('./modules/admin/admin.routes'));
 
-// Secured external cron endpoint (e.g. external scheduler on sleeping free-tier hosts).
+// Secured cron endpoint.
 app.post('/api/jobs/expire-orders', async (req, res) => {
   const configuredSecret = String(env.JOBS_SECRET || '').trim();
   const providedSecret = String(req.get('x-job-secret') || '').trim();

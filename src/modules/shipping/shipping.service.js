@@ -26,7 +26,7 @@ const getShippingCharge = async (district, area = '') => {
       .filter(Boolean),
   );
 
-  // Check active custom ShippingZone if configured explicitly
+  // Use active custom zone.
   const customZone = normalizedDistrict
     ? await ShippingZone.findOne({ isActive: true, districts: normalizedDistrict })
       .collation({ locale: 'en', strength: 2 })
@@ -94,7 +94,7 @@ const updateZone = async (id, data) => {
   return zone;
 };
 
-// Deactivate instead of deleting.
+// Deactivate instead of delete.
 const deleteZone = async (id) => {
   const zone = await ShippingZone.findByIdAndUpdate(
     id,

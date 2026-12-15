@@ -33,8 +33,20 @@ const getAdminProductStats = asyncHandler(async (req, res) => {
   return successResponse(res, 'Product analytics retrieved', data);
 });
 
+const getAdminVisitors = asyncHandler(async (req, res) => {
+  const data = await analyticsService.getAdminVisitors(req.query);
+  return successResponse(res, 'Visitor activity retrieved', data);
+});
+
+const getAdminTopProducts = asyncHandler(async (req, res) => {
+  const data = await analyticsService.getAdminTopProducts(req.query);
+  return successResponse(res, 'Popular products retrieved', data);
+});
+
 module.exports = {
   recordEvent,
   getAdminOverview,
   getAdminProductStats,
+  getAdminVisitors,
+  getAdminTopProducts,
 };

@@ -22,7 +22,7 @@ const {
 
 const router = express.Router();
 
-// Public product discovery routes (admins also see draft/inactive products)
+// Public product routes.
 router.get('/', optionalAuth, validateQuery(productQuerySchema), productController.getProducts);
 router.get('/featured', productController.getFeaturedProducts);
 router.get('/new-arrivals', productController.getNewArrivals);
@@ -30,7 +30,7 @@ router.get('/best-sellers', productController.getBestSellers);
 router.get('/:id', optionalAuth, validateParams(productIdOrSlugSchema), productController.getProductById);
 router.get('/:id/related', validateParams(productIdOrSlugSchema), productController.getRelatedProducts);
 
-// Admin product management routes
+// Admin product routes.
 router.post('/bulk-delete', authenticate, isAdmin, validateBody(bulkDeleteProductsSchema), productController.bulkDeleteProducts);
 router.post('/', authenticate, isAdmin, validateBody(createProductSchema), productController.createProduct);
 router.patch(
@@ -51,7 +51,7 @@ router.put(
 );
 router.delete('/:id', authenticate, isAdmin, validateParams(productIdSchema), productController.deleteProduct);
 
-// Admin variant routes
+// Admin variant routes.
 router.post(
   '/:id/variants',
   authenticate,
@@ -76,7 +76,7 @@ router.delete(
   productController.deleteVariant,
 );
 
-// Admin image routes
+// Admin image routes.
 router.post(
   '/:id/images',
   authenticate,

@@ -70,15 +70,15 @@ async function computeCustomerRisk(userId, phone) {
   };
 }
 
-// Reserve stock and create the order atomically.
+// Reserve stock and create order atomically.
 async function checkout(userId, sessionId, data, paymentOptions = {}) {
   const { shippingAddress, paymentMethod, couponCode, notes } = data;
+  if (paymentMethod !== 'cod') {
+    throw new AppError('Only Cash on Delivery is currently available.', StatusCodes.CONFLICT);
+  }
   const Settings = require('../admin/settings.model');
   const settings = await Settings.getSettings();
 
-  if (paymentMethod === 'cod' && !settings.codEnabled) {
-    throw new AppError('Cash on delivery is currently unavailable.', StatusCodes.CONFLICT);
-  }
   if (paymentMethod === 'sslcommerz' && !env.PAYMENT_SSLCOMMERZ_ENABLED) {
     throw new AppError('SSLCommerz payment gateway is disabled.', StatusCodes.NOT_FOUND);
   }
@@ -131,7 +131,7 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
   }
 
   const itemsSignature = computeCartSignature(cart.items);
-  // Prevent duplicate open Awaiting Payment orders for same user & items while inside payment window
+  // Prevent duplicate pending orders.
   if (userId && paymentMethod !== 'cod') {
     const existingOpen = await Order.findOne({
       user: userId,
@@ -162,7 +162,7 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
     ...item.toObject(),
     price: item.variant.price,
   }));
-  // Always compute subtotal, shipping, discount, and total strictly server-side from database values.
+  // Calculate totals from database values.
   const subtotal = checkoutItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const { charge: shippingCharge, zoneName } = await shippingService.getShippingCharge(
     shippingAddress.district,
@@ -187,12 +187,9 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
     };
   });
 
-  const windowHours = Number(settings.manualPaymentWindowHours || env.MANUAL_PAYMENT_WINDOW_HOURS || 24);
-  const paymentExpiresAt = paymentMethod === 'cod' && !settings.codRequireAdvanceShipping
-    ? null
-    : new Date(Date.now() + windowHours * 60 * 60 * 1000);
+  const paymentExpiresAt = null;
 
-  const codRequiresAdvance = paymentMethod === 'cod' && Boolean(settings.codRequireAdvanceShipping);
+  const codRequiresAdvance = false;
   const initialOrderStatus = paymentMethod === 'cod' && !codRequiresAdvance ? 'pending' : 'awaiting_payment';
   const initialPaymentStatus = paymentMethod === 'cod' && !codRequiresAdvance ? 'cod_pending' : 'unpaid';
   const orderNumber = await generateDailyOrderNumber();
@@ -461,10 +458,9 @@ async function changePaymentMethod(userId, orderId, nextMethod, clientIp = '') {
   }
 
   if (nextMethod === 'cod') {
-    if (!settings.codEnabled) throw new AppError('Cash on delivery is currently unavailable.', StatusCodes.CONFLICT);
     await checkCodAbuseAndLimits({ userId, phone: order.shippingAddress?.phone, clientIp, settings });
-    const nextOrderStatus = settings.codRequireAdvanceShipping ? 'awaiting_payment' : 'pending';
-    const nextPayStatus = settings.codRequireAdvanceShipping ? 'unpaid' : 'cod_pending';
+    const nextOrderStatus = 'pending';
+    const nextPayStatus = 'cod_pending';
     const updated = await Order.findByIdAndUpdate(
       order._id,
       {
@@ -472,7 +468,8 @@ async function changePaymentMethod(userId, orderId, nextMethod, clientIp = '') {
           paymentMethod: 'cod',
           orderStatus: nextOrderStatus,
           paymentStatus: nextPayStatus,
-          ...(settings.codRequireAdvanceShipping ? { codAdvanceRequiredAmount: order.pricing.shippingCharge } : { paymentExpiresAt: null }),
+          paymentExpiresAt: null,
+          codAdvanceRequiredAmount: 0,
         },
         $push: { statusHistory: { status: nextOrderStatus, note: 'Customer switched payment method to COD', updatedBy: userId, updatedAt: new Date() } },
       },
@@ -527,6 +524,39 @@ async function softHideCustomerOrder(userId, orderId) {
     { returnDocument: 'after' },
   ).lean();
   return updated;
+}
+
+async function deleteMyCancelledOrder(userId, orderId, reason = '') {
+  const session = await mongoose.startSession();
+  let deletedSnapshot;
+  try {
+    session.startTransaction();
+    const order = await Order.findOne({ _id: orderId, user: userId, softDeleted: { $ne: true } }).session(session);
+    if (!order) throw new AppError('Order not found.', StatusCodes.NOT_FOUND);
+    if (!['cancelled', 'expired'].includes(order.orderStatus) || isPermanentDeleteBlocked(order)) {
+      throw new AppError('Only cancelled or expired orders can be permanently deleted.', StatusCodes.CONFLICT);
+    }
+    deletedSnapshot = { orderNumber: order.orderNumber, orderStatus: order.orderStatus, total: order.pricing?.total };
+    await PaymentAttempt.deleteMany({ order: order._id }, { session });
+    await Payment.deleteMany({ order: order._id }, { session });
+    await Order.deleteOne({ _id: order._id, user: userId }, { session });
+    await session.commitTransaction();
+  } catch (err) {
+    if (session.inTransaction()) await session.abortTransaction();
+    throw err;
+  } finally {
+    await session.endSession();
+  }
+  await recordAuditLog({
+    actor: userId,
+    actorRole: 'customer',
+    action: 'order.customer_permanently_deleted',
+    targetType: 'Order',
+    targetId: String(orderId),
+    note: String(reason).trim().slice(0, 500),
+    oldValueMasked: deletedSnapshot,
+  });
+  return { deleted: true, orderId, orderNumber: deletedSnapshot.orderNumber };
 }
 
 async function archiveOrder(orderId, adminId, archive = true) {
@@ -812,6 +842,7 @@ module.exports = {
   cancelOrder,
   changePaymentMethod,
   softHideCustomerOrder,
+  deleteMyCancelledOrder,
   archiveOrder,
   ownerPermanentDeleteOrder,
   getAdminOrders,

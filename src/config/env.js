@@ -5,7 +5,7 @@ const { z } = require('zod');
 
 require('dotenv').config({ path: path.resolve(process.cwd(), '.env') });
 
-// Map legacy variable names from earlier deployments to canonical names.
+// Map legacy env names.
 const LEGACY_ALIASES = {
   MONGODB_URI: ['DB_URL'],
   APP_URL: ['BASE_URL'],
@@ -34,7 +34,7 @@ for (const [canonical, legacyNames] of Object.entries(LEGACY_ALIASES)) {
   }
 }
 
-// Parse sender formats like `"BERA E-Commerce" <webnexoras.bd@gmail.com>` into pure email + display name.
+// Parse sender name and email.
 function parseSenderAddress(raw) {
   const value = String(raw ?? '').trim();
   if (!value) return { name: '', email: '' };
@@ -68,7 +68,7 @@ for (const name of URL_ENV_VARS) {
   }
 }
 
-// Treat blank values in `.env` (e.g. `EMAIL_FROM=`) as unset (`undefined`).
+// Treat blank values as unset.
 const emptyToUndefined = (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value);
 const optionalEmail = (message) => z.preprocess(emptyToUndefined, z.string().email(message).optional());
 const optionalUrl = () => z.preprocess(emptyToUndefined, z.string().url().optional().default(''));
@@ -110,7 +110,7 @@ const envSchema = z.object({
   CLOUDINARY_API_KEY: z.string().min(1, 'CLOUDINARY_API_KEY is required'),
   CLOUDINARY_API_SECRET: z.string().min(1, 'CLOUDINARY_API_SECRET is required'),
 
-  // "auto" uses Brevo when BREVO_API_KEY is set, otherwise SMTP.
+  // Auto-select email provider.
   EMAIL_PROVIDER: z.enum(['auto', 'smtp', 'brevo']).default('auto'),
   EMAIL_FROM: optionalEmail('EMAIL_FROM must be a valid email address'),
   BREVO_API_KEY: optionalString(''),

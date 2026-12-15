@@ -31,17 +31,17 @@ const codOtpLimiter = rateLimit({
   message: { success: false, message: 'Too many OTP requests. Please wait 15 minutes.' },
 });
 
-// Public guest-friendly order tracking
+// Public tracking.
 router.get('/track', validateQuery(trackOrderQuerySchema), orderController.trackOrder);
 
-// COD Phone OTP verification (when enabled by Store Settings)
+// Optional COD OTP.
 router.post('/cod-otp/send', optionalAuth, codOtpLimiter, validateBody(codOtpSendSchema), orderController.sendCodOtp);
 router.post('/cod-otp/verify', optionalAuth, codOtpLimiter, validateBody(codOtpVerifySchema), orderController.verifyCodOtp);
 
-// Checkout (logged-in customer or guest session)
+// Customer or guest checkout.
 router.post('/checkout', optionalAuth, attachSession, validateBody(checkoutSchema), orderController.checkout);
 
-// Customer routes
+// Customer routes.
 router.get('/', authenticate, validateQuery(orderQuerySchema), orderController.getMyOrders);
 router.get('/my/:orderId', authenticate, validateParams(orderIdParamSchema), orderController.getMyOrderById);
 router.post(
@@ -64,8 +64,15 @@ router.patch(
   validateParams(orderIdParamSchema),
   orderController.softHideMyOrder,
 );
+router.delete(
+  '/:orderId',
+  authenticate,
+  validateParams(orderIdParamSchema),
+  validateBody(ownerDeleteOrderSchema),
+  orderController.deleteMyCancelledOrder,
+);
 
-// Admin / Staff routes
+// Admin routes.
 router.get('/admin/all', authenticate, isStaffOrAdmin, validateQuery(orderQuerySchema), orderController.getAllOrders);
 router.get('/admin/:orderId', authenticate, isStaffOrAdmin, validateParams(orderIdParamSchema), orderController.getOrderById);
 router.put(

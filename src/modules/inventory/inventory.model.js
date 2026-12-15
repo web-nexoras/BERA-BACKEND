@@ -33,7 +33,7 @@ const inventoryLogSchema = new mongoose.Schema(
       },
       required: [true, "Movement type is required"],
     },
-    quantity: { type: Number, required: [true, "Quantity is required"] }, // positive=added, negative=removed
+    quantity: { type: Number, required: [true, "Quantity is required"] }, // Positive adds; negative removes.
     previousStock: {
       type: Number,
       required: [true, "Previous stock value is required"],
@@ -44,7 +44,7 @@ const inventoryLogSchema = new mongoose.Schema(
       required: [true, "New stock value is required"],
       min: [0, "New stock cannot be negative"],
     },
-    reference: { type: String, trim: true, default: "" }, // order number, PO number, etc.
+    reference: { type: String, trim: true, default: "" }, // Order or PO number.
     performedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

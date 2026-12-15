@@ -41,7 +41,7 @@ const sslcommerzSuccessSchema = z
     verify_key: z.string().optional(),
     verify_sign_sha2: z.string().optional(),
   })
-  .passthrough(); // preserve extra SSLCommerz gateway fields
+  .passthrough(); // Keep gateway fields.
 
 const paymentQuerySchema = z.object({
   page: pageQuery(),

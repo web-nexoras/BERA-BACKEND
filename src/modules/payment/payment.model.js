@@ -20,7 +20,7 @@ const paymentSchema = new Schema(
       required: [true, "Order reference is required"],
     },
     user: { type: Schema.Types.ObjectId, ref: "User" },
-    transactionId: { type: String, trim: true }, // SSLCommerz tran_id or COD reference
+    transactionId: { type: String, trim: true }, // Gateway or COD reference.
     valId: { type: String, trim: true },
     gateway: { type: String, default: null, trim: true },
     method: {
@@ -53,7 +53,7 @@ const paymentSchema = new Schema(
       },
       default: "pending",
     },
-    gatewayResponse: { type: Schema.Types.Mixed, default: null }, // sanitized gateway callback metadata (never raw PAN/CVC/expiry)
+    gatewayResponse: { type: Schema.Types.Mixed, default: null }, // Sanitized gateway data.
     refundAmount: { type: Number, default: 0, min: 0 },
     refundStatus: {
       type: String,

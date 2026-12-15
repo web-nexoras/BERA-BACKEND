@@ -118,7 +118,7 @@ async function getAdminAnalyticsOverview({ days = 30, abandonedAfterMinutes = 30
   const { dateKey: startKey } = getDhakaDayBounds(since);
   const abandonedCutoff = new Date(Date.now() - Math.max(0, Number(abandonedAfterMinutes) || 0) * 60 * 1000);
 
-  const [dailyRows, viewedNotPurchasedRaw, rawCarts, topSearches] = await Promise.all([
+  const [dailyRows, viewedNotPurchasedRaw, rawCarts, topSearches, visitorDaily] = await Promise.all([
     DailyAnalytics.find({ dateKey: { $gte: startKey } }).sort({ dateKey: 1 }).lean(),
     Product.find({ isDeleted: false, viewCount: { $gt: 0 } })
       .sort({ viewCount: -1 })
@@ -151,7 +151,21 @@ async function getAdminAnalyticsOverview({ days = 30, abandonedAfterMinutes = 30
       { $sort: { count: -1 } },
       { $limit: 12 },
     ]),
+    AnalyticsEvent.aggregate([
+      { $match: { createdAt: { $gte: since } } },
+      { $group: {
+        _id: {
+          dateKey: { $dateToString: { date: '$createdAt', format: '%Y-%m-%d', timezone: 'Asia/Dhaka' } },
+          visitorId: '$visitorId',
+        },
+      } },
+      { $group: { _id: '$_id.dateKey', uniqueVisitors: { $sum: 1 } } },
+      { $sort: { _id: 1 } },
+    ]),
   ]);
+
+  const visitorsByDay = new Map(visitorDaily.map((row) => [row._id, row.uniqueVisitors]));
+  const dailyWithVisitors = dailyRows.map((row) => ({ ...row, uniqueVisitors: visitorsByDay.get(row.dateKey) || 0 }));
 
   const summary = dailyRows.reduce(
     (acc, row) => ({
@@ -217,7 +231,7 @@ async function getAdminAnalyticsOverview({ days = 30, abandonedAfterMinutes = 30
           : 0,
       abandonedCartCount: abandonedCarts.length,
     },
-    daily: dailyRows,
+    daily: dailyWithVisitors,
     viewedNotPurchased,
     abandonedCarts,
     topSearches: topSearches.map((item) => ({
@@ -275,6 +289,72 @@ async function getProductAnalytics(productId) {
   };
 }
 
+async function getAdminVisitors({ page = 1, limit = 20, days = 30 } = {}) {
+  const safePage = Math.max(1, Number(page) || 1);
+  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 20));
+  const since = new Date(Date.now() - Math.min(90, Number(days) || 30) * 86400000);
+  const basePipeline = [
+    { $match: { createdAt: { $gte: since } } },
+    { $group: {
+      _id: '$visitorId',
+      userId: { $last: '$userId' },
+      lastSeenAt: { $max: '$createdAt' },
+      events: { $sum: 1 },
+      productViews: { $sum: { $cond: [{ $eq: ['$eventType', 'product_view'] }, 1, 0] } },
+    } },
+    { $sort: { lastSeenAt: -1 } },
+  ];
+  const [result] = await AnalyticsEvent.aggregate([
+    ...basePipeline,
+    { $facet: {
+      rows: [
+        { $skip: (safePage - 1) * safeLimit },
+        { $limit: safeLimit },
+        { $lookup: { from: 'users', localField: 'userId', foreignField: '_id', as: 'user' } },
+        { $unwind: { path: '$user', preserveNullAndEmptyArrays: true } },
+        { $project: { visitorId: '$_id', _id: 0, userId: 1, name: '$user.name', email: '$user.email', lastSeenAt: 1, events: 1, productViews: 1 } },
+      ],
+      total: [{ $count: 'count' }],
+    } },
+  ]);
+  const total = result?.total?.[0]?.count || 0;
+  return {
+    visitors: result?.rows || [],
+    pagination: { page: safePage, limit: safeLimit, total, totalPages: Math.ceil(total / safeLimit), hasNextPage: safePage * safeLimit < total, hasPrevPage: safePage > 1 },
+    days: Math.min(90, Number(days) || 30),
+  };
+}
+
+async function getAdminTopProducts({ page = 1, limit = 10 } = {}) {
+  const safePage = Math.max(1, Number(page) || 1);
+  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 10));
+  const filter = { isDeleted: false, viewCount: { $gt: 0 } };
+  const [products, total] = await Promise.all([
+    Product.find(filter)
+      .sort({ viewCount: -1, _id: 1 })
+      .skip((safePage - 1) * safeLimit)
+      .limit(safeLimit)
+      .select('name slug sku images basePrice salePrice viewCount cartCount purchaseCount')
+      .lean(),
+    Product.countDocuments(filter),
+  ]);
+  return {
+    products: products.map((product) => ({
+      ...product,
+      image: product.images?.find((image) => image.isMain)?.url || product.images?.[0]?.url || '',
+      price: Number(product.salePrice ?? product.basePrice ?? 0),
+    })),
+    pagination: {
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages: Math.ceil(total / safeLimit),
+      hasNextPage: safePage * safeLimit < total,
+      hasPrevPage: safePage > 1,
+    },
+  };
+}
+
 module.exports = {
   isLikelyBot,
   isExcludedSession,
@@ -284,4 +364,6 @@ module.exports = {
   linkVisitorToUser,
   getAdminAnalyticsOverview,
   getProductAnalytics,
+  getAdminVisitors,
+  getAdminTopProducts,
 };

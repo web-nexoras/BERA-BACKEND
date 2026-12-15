@@ -13,7 +13,7 @@ cloudinary.config({
   secure: true,
 });
 
-// Upload in-memory image to Cloudinary.
+// Upload image.
 async function uploadImage(buffer, folder, publicId) {
   try {
     const options = {

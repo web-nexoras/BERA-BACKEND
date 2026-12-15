@@ -18,7 +18,7 @@ const SENSITIVE_GATEWAY_KEYS = [
 ];
 
 /**
- * Redacts raw card numbers or sensitive fields before storing or logging gateway metadata.
+ * Redact sensitive gateway data.
  */
 function sanitizeGatewayPayload(raw) {
   if (!raw || typeof raw !== 'object') return raw ?? null;
@@ -36,7 +36,7 @@ function sanitizeGatewayPayload(raw) {
 }
 
 /**
- * Extracts only gateway-supplied masked card metadata (never raw PAN/CVC/expiry).
+ * Extract masked card metadata only.
  */
 function extractMaskedCardMetadata(gatewayData, fallbackBrand = '') {
   const rawCard = String(gatewayData?.card_no ?? '').replace(/\D/g, '');
@@ -55,7 +55,7 @@ function extractMaskedCardMetadata(gatewayData, fallbackBrand = '') {
 }
 
 /**
- * Ensures any payload submitted to our backend rejects raw credit/debit card details.
+ * Reject raw card details.
  */
 function assertNoRawCardFields(obj) {
   if (!obj || typeof obj !== 'object') return;

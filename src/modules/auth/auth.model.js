@@ -42,7 +42,7 @@ const userSchema = new mongoose.Schema(
     phone: { type: String, default: null },
     bio: { type: String, trim: true, maxlength: 500, default: '' },
 
-    // Two-factor authentication (recommended for Owner accounts) and payment-settings lock state.
+    // 2FA and payment lock.
     totpEnabled: { type: Boolean, default: false },
     totpSecretEncrypted: { type: String, default: null, select: false },
     totpVerifiedAt: { type: Date, default: null },
@@ -52,7 +52,7 @@ const userSchema = new mongoose.Schema(
     failedPasswordAttempts: { type: Number, default: 0, select: false },
     passwordActionLockedUntil: { type: Date, default: null, select: false },
 
-    // Exclude tokens from responses.
+    // Hide tokens from responses.
     emailVerificationToken: { type: String, select: false },
     emailVerificationTokenExpires: { type: Date, select: false },
     passwordResetToken: { type: String, select: false },
@@ -97,7 +97,7 @@ userSchema.methods.comparePassword = function (candidate) {
   return bcrypt.compare(candidate, this.password);
 };
 
-// Return the raw token once; store only its hash.
+// Return token; store its hash.
 userSchema.methods.createPasswordResetToken = function () {
   const raw = crypto.randomBytes(32).toString("hex");
   this.passwordResetToken = crypto
@@ -111,7 +111,7 @@ userSchema.methods.createPasswordResetToken = function () {
   return raw;
 };
 
-// Return the raw token once; store only its hash.
+// Return token; store its hash.
 userSchema.methods.createEmailVerificationToken = function () {
   const raw = crypto.randomBytes(32).toString("hex");
   this.emailVerificationToken = crypto

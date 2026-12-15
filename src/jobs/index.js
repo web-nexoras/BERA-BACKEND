@@ -11,7 +11,7 @@ const { runDailyReport } = require('./dailyReport.job');
 const { runClearOtps } = require('./clearOtps.job');
 const { runScheduledProductPublish } = require('./scheduledProductPublish.job');
 
-// Redis locks prevent duplicate cron runs.
+// Prevent duplicate cron runs.
 function initJobs() {
   const TZ = env.CRON_TIMEZONE;
   logger.info('Initializing cron jobs...', { timezone: TZ });

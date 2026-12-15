@@ -25,24 +25,24 @@ const couponSchema = new Schema(
       type: Number,
       required: [true, "Coupon value is required"],
       min: [0, "Coupon value cannot be negative"],
-    }, // % or BDT amount
+    }, // Percent or BDT.
     minimumOrderAmount: {
       type: Number,
       default: 0,
       min: [0, "Minimum order amount cannot be negative"],
     },
-    maximumDiscount: { type: Number, default: null }, // cap for percentage coupons (BDT)
+    maximumDiscount: { type: Number, default: null }, // Percent cap.
     expiresAt: { type: Date, required: [true, "Expiry date is required"] },
     usageLimit: {
       type: Number,
       default: null,
       min: [1, "Usage limit must be at least 1"],
-    }, // null = unlimited
+    }, // Null means unlimited.
     usedCount: { type: Number, default: 0, min: 0 },
     isFirstOrderOnly: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true },
-    applicableCategories: [{ type: Schema.Types.ObjectId, ref: "Category" }], // empty = all
-    applicableProducts: [{ type: Schema.Types.ObjectId, ref: "Product" }], // empty = all
+    applicableCategories: [{ type: Schema.Types.ObjectId, ref: "Category" }], // Empty means all.
+    applicableProducts: [{ type: Schema.Types.ObjectId, ref: "Product" }], // Empty means all.
     usedBy: [{ type: Schema.Types.ObjectId, ref: "User" }],
   },
   { timestamps: true, versionKey: false },
@@ -50,7 +50,7 @@ const couponSchema = new Schema(
 
 couponSchema.index({ isActive: 1, expiresAt: 1 });
 
-// Per-user eligibility is checked by the service.
+// Check eligibility in service.
 couponSchema.methods.isValid = function isValid() {
   if (!this.isActive) return false;
   if (new Date() > this.expiresAt) return false;

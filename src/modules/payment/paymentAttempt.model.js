@@ -63,7 +63,7 @@ const paymentAttemptSchema = new Schema(
   { timestamps: true, versionKey: false },
 );
 
-// Prevent duplicate manual TrxID reuse per provider under concurrency.
+// Prevent duplicate TrxIDs.
 paymentAttemptSchema.index(
   { provider: 1, trxId: 1 },
   {

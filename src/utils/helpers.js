@@ -4,17 +4,17 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const { getDhakaDateKey } = require('./dhakaTime');
 
-// Fallback synchronous format if called without counter: BERA-YYMMDD-XXXX
+// Fallback order number.
 function generateOrderNumber(date = new Date()) {
-  const dateKey = getDhakaDateKey(date).replace(/-/g, '').slice(2); // YYMMDD
+  const dateKey = getDhakaDateKey(date).replace(/-/g, '').slice(2); // YYMMDD.
   const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
   return `BERA-${dateKey}-${suffix}`;
 }
 
-// Race-safe atomic daily sequential format: BERA-YYMMDD-0001
+// Atomic daily order number.
 async function generateDailyOrderNumber(date = new Date()) {
   const Counter = require('../models/counter.model');
-  const yymmdd = getDhakaDateKey(date).replace(/-/g, '').slice(2); // YYMMDD
+  const yymmdd = getDhakaDateKey(date).replace(/-/g, '').slice(2); // YYMMDD.
   const seq = await Counter.nextSequence(`order:${yymmdd}`);
   return `BERA-${yymmdd}-${String(seq).padStart(4, '0')}`;
 }

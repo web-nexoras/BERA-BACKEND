@@ -353,7 +353,7 @@ async function uploadProductImages(productId, files) {
     uploadedImages.push({
       url: result.url,
       publicId: result.publicId,
-      isMain: product.images.length === 0 && uploadedImages.length === 0, // first image = main
+      isMain: product.images.length === 0 && uploadedImages.length === 0, // First image is main.
     });
   }
 

@@ -8,7 +8,7 @@ const PRODUCT_STATUSES = ["draft", "active", "inactive", "out_of_stock"];
 const productImageSchema = new mongoose.Schema(
   {
     url: { type: String, required: true },
-    publicId: { type: String, required: true }, // cloudinary public_id for deletion
+    publicId: { type: String, required: true }, // Cloudinary ID.
     isMain: { type: Boolean, default: false },
   },
   { _id: true },
@@ -34,7 +34,7 @@ const productSchema = new mongoose.Schema(
       maxlength: [500, "Short description must be at most 500 characters"],
       default: "",
     },
-    sku: { type: String, unique: true, trim: true, uppercase: true }, // base SKU; variants derive from this
+    sku: { type: String, unique: true, trim: true, uppercase: true }, // Base SKU.
     category: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Category",
@@ -51,7 +51,7 @@ const productSchema = new mongoose.Schema(
     isNewArrival: { type: Boolean, default: false },
     isBestSeller: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true },
-    isDeleted: { type: Boolean, default: false }, // soft-delete
+    isDeleted: { type: Boolean, default: false }, // Soft delete.
     scheduledPublishAt: { type: Date, default: null },
     basePrice: {
       type: Number,

@@ -140,10 +140,7 @@ async function getOutOfStockProducts() {
 }
 
 /**
- * Reserve stock for an order (decrement within a session).
- * @param {string} variantId
- * @param {number} quantity
- * @param {mongoose.ClientSession} [session]
+ * Reserve stock for an order.
  */
 async function reserveStock(variantId, quantity, session, reference = '') {
   const variant = await ProductVariant.findOneAndUpdate(

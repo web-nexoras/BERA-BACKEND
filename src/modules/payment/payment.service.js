@@ -11,7 +11,7 @@ const { calculatePagination } = require('../../utils/helpers');
 const { getPaymentProvider } = require('../../services/payments');
 const { sanitizeGatewayPayload } = require('../../services/payments/paymentProvider.interface');
 
-// Lazy-load models to avoid circular dependencies.
+// Avoid circular dependencies.
 const getOrder = () => require('../order/order.model');
 const getPayment = () => require('./payment.model');
 const getSettings = () => require('../admin/settings.model');
@@ -26,56 +26,23 @@ const generateTranId = () => {
   return `NF-${Date.now()}-${rand}`;
 };
 
-const MANUAL_METHOD_META = {
-  bkash: { id: 'bkash', name: 'bKash', gatewayCode: 'bkash', tagline: 'Send Money / Bangla QR' },
-  nagad: { id: 'nagad', name: 'Nagad', gatewayCode: 'nagad', tagline: 'Send Money / Bangla QR' },
-  rocket: { id: 'rocket', name: 'Rocket', gatewayCode: 'rocket', tagline: 'Send Money / DBBL QR' },
-};
-
 const getPublicPaymentConfig = async () => {
   const settings = await getSettings().getSettings();
-  const { formatPaymentNumberDisplay } = require('../admin/paymentSettings.service');
-  const gatewayEnabled = Boolean(env.PAYMENT_SSLCOMMERZ_ENABLED && settings.sslcommerzEnabled);
-
+  const gatewayEnabled = false;
   const manualMethods = [];
-  for (const key of ['bkash', 'nagad', 'rocket']) {
-    const entry = settings.manualPaymentMethods?.[key];
-    const cleanNumber = String(entry?.number || '').trim();
-    if (entry?.enabled && cleanNumber) {
-      manualMethods.push({
-        id: key,
-        name: MANUAL_METHOD_META[key].name,
-        tagline: MANUAL_METHOD_META[key].tagline,
-        number: cleanNumber,
-        formattedNumber: formatPaymentNumberDisplay(cleanNumber),
-        accountType: entry.accountType || 'Personal',
-        instructionsEn: entry.instructionsEn || '',
-        instructionsBn: entry.instructionsBn || '',
-        qrImageUrl: entry.qrImageUrl || '',
-      });
-    }
-  }
 
   return {
     gateway: gatewayEnabled ? 'sslcommerz' : null,
     sandboxMode: gatewayEnabled ? !env.SSLCOMMERZ_IS_LIVE : false,
-    codEnabled: Boolean(settings.codEnabled),
+    codEnabled: true,
     codRequireFirstOrderOtp: Boolean(settings.codRequireFirstOrderOtp),
-    codRequireAdvanceShipping: Boolean(settings.codRequireAdvanceShipping),
+    codRequireAdvanceShipping: false,
     manualPaymentWindowHours: Number(settings.manualPaymentWindowHours || env.MANUAL_PAYMENT_WINDOW_HOURS || 24),
     deliveryChargeInsideDhaka: Number(settings.deliveryChargeInsideDhaka ?? env.SHIPPING_CHARGE_INSIDE_DHAKA ?? 80),
     deliveryChargeOutsideDhaka: Number(settings.deliveryChargeOutsideDhaka ?? env.SHIPPING_CHARGE_OUTSIDE_DHAKA ?? 150),
     sslcommerzEnabled: gatewayEnabled,
     manualMethods,
-    mobileBankingProviders: gatewayEnabled
-      ? (settings.mobileBankingProviders || []).map((p) => ({
-          id: p.id,
-          name: p.name,
-          gatewayCode: p.gatewayCode,
-          tagline: p.tagline || '',
-          enabled: Boolean(p.enabled),
-        }))
-      : [],
+    mobileBankingProviders: [],
   };
 };
 
@@ -86,7 +53,7 @@ const resolveAllowedFrontendUrl = (candidateOrigin) => {
     const origin = parsed.origin;
     if (env.isAllowedOrigin(origin)) return origin;
   } catch {
-    // Ignore malformed origin values.
+    // Ignore invalid origins.
   }
   return env.FRONTEND_URL;
 };
@@ -112,7 +79,7 @@ const isLocalHttpUrl = (value) => {
   }
 };
 
-// Create the payment session through the registered provider and return its gateway URL.
+// Create gateway payment session.
 const initSSLCommerzPayment = async (order, user, options = {}) => {
   if (!env.PAYMENT_SSLCOMMERZ_ENABLED) {
     throw new AppError('SSLCommerz payment gateway is disabled.', StatusCodes.NOT_FOUND);
@@ -212,7 +179,7 @@ const initiatePaymentForOrder = async (userId, orderId, options = {}) => {
   return initSSLCommerzPayment(order, user, options);
 };
 
-// Validate payment gateway callbacks server-side before marking paid.
+// Validate callbacks before marking paid.
 const verifySSLCommerzPayment = async (sslData, options = {}) => {
   const Order = getOrder();
   const Payment = getPayment();
@@ -452,7 +419,7 @@ const processRefund = async (orderId, amount, adminId) => {
   }
 };
 
-// Mark payment failed and update the order (sanitizing gateway response first).
+// Mark failed and sanitize response.
 const _markPaymentFailed = async (payment, order, sslData, reason) => {
   let markedFailed = false;
   if (payment) {

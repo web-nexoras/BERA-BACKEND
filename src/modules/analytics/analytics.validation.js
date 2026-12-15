@@ -23,6 +23,17 @@ const overviewQuerySchema = z.object({
   abandonedAfterMinutes: z.coerce.number().int().min(0).max(10080).optional().default(30),
 });
 
+const visitorsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).optional().default(1),
+  limit: z.coerce.number().int().min(1).max(100).optional().default(20),
+  days: z.coerce.number().int().min(1).max(90).optional().default(30),
+});
+
+const topProductsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).optional().default(1),
+  limit: z.coerce.number().int().min(1).max(100).optional().default(10),
+});
+
 const productIdParamSchema = z.object({
   productId: objectIdSchema,
 });
@@ -30,5 +41,7 @@ const productIdParamSchema = z.object({
 module.exports = {
   trackEventSchema,
   overviewQuerySchema,
+  visitorsQuerySchema,
+  topProductsQuerySchema,
   productIdParamSchema,
 };

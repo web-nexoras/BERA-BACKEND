@@ -123,7 +123,7 @@ async function deleteCategory(id) {
     throw new AppError(`Cannot delete: this category has ${subcategoryCount} subcategory(ies). Reassign or delete them first.`, StatusCodes.BAD_REQUEST);
   }
 
-  // Lazy-load to avoid a circular dependency.
+  // Avoid circular dependency.
   const Product = require('../product/product.model');
   const productCount = await Product.countDocuments({ category: id, isDeleted: false });
   if (productCount > 0) {
@@ -193,7 +193,7 @@ async function getCategoryTree() {
     .sort({ sortOrder: 1, name: 1 })
     .lean();
 
-  // O(n) tree construction using a map
+  // Build tree in O(n).
   const categoryMap = {};
   allCategories.forEach((cat) => { categoryMap[cat._id.toString()] = { ...cat, children: [] }; });
 

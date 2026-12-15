@@ -14,11 +14,11 @@ const {
 
 const router = express.Router();
 
-// Public routes
+// Public routes.
 router.get('/zones', shippingController.getShippingZones);
 router.get('/charge', validateQuery(getChargeSchema), shippingController.getShippingCharge);
 
-// Admin routes
+// Admin routes.
 router.post('/zones', authenticate, isAdmin, validateBody(createZoneSchema), shippingController.createZone);
 router.put(
   '/zones/:id',

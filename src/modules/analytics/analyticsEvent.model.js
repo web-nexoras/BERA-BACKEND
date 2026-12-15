@@ -88,7 +88,7 @@ const analyticsEventSchema = new mongoose.Schema(
   },
 );
 
-// Automatically remove raw behaviour events after 90 days.
+// Remove events after 90 days.
 analyticsEventSchema.index({ createdAt: 1 }, { expireAfterSeconds: 90 * 24 * 60 * 60 });
 analyticsEventSchema.index({ eventType: 1, createdAt: -1 });
 analyticsEventSchema.index({ product: 1, eventType: 1, createdAt: -1 });

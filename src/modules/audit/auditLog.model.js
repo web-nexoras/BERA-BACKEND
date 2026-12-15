@@ -26,7 +26,7 @@ auditLogSchema.index({ targetType: 1, targetId: 1, createdAt: -1 });
 auditLogSchema.index({ action: 1, createdAt: -1 });
 auditLogSchema.index({ actor: 1, createdAt: -1 });
 
-// Enforce append-only immutability at the Mongoose layer.
+// Enforce append-only logs.
 const blockMutation = function blockMutation() {
   throw new Error("AuditLog entries are immutable and cannot be modified or deleted.");
 };

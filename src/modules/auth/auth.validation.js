@@ -87,12 +87,12 @@ const oauthExchangeSchema = z.object({
 const enableTotpSchema = z.object({
   secret: z.string({ error: 'Setup secret is required' }).trim().min(16).max(128),
   code: z.string({ error: '6-digit verification code is required' }).trim().regex(/^\d{6}$/, 'Code must be 6 digits'),
-  currentPassword: z.string({ error: 'Current password is required' }).min(1, 'Current password is required'),
+  currentPassword: z.string().optional(),
 });
 
 const disableTotpSchema = z.object({
   code: z.string({ error: '6-digit verification code is required' }).trim().regex(/^\d{6}$/, 'Code must be 6 digits'),
-  currentPassword: z.string({ error: 'Current password is required' }).min(1, 'Current password is required'),
+  currentPassword: z.string().optional(),
 });
 
 module.exports = {

@@ -9,7 +9,7 @@ if (!fs.existsSync(LOG_DIR)) {
   fs.mkdirSync(LOG_DIR, { recursive: true });
 }
 
-// Logger loads before env validation.
+// Loaded before env validation.
 const LOG_LEVEL = process.env.LOG_LEVEL || 'info';
 
 const LOG_LEVELS = { error: 0, warn: 1, info: 2, http: 3, debug: 4 };
@@ -53,8 +53,7 @@ function redactObject(value, depth = 0) {
   return out;
 }
 
-// Redact in place so Winston's internal Symbol keys (level/message/splat) are preserved;
-// rebuilding the object via Object.entries drops them and breaks colorize().
+// Preserve Winston symbols while redacting.
 const redactSensitiveFormat = format((info) => {
   for (const key of Object.keys(info)) {
     if (REDACTED_KEYS.has(String(key).toLowerCase())) {
@@ -104,7 +103,7 @@ const logger = createLogger({
   exitOnError: false,
 });
 
-// Morgan log stream.
+// Morgan stream.
 logger.stream = {
   write(message) {
     logger.http(message.trim());

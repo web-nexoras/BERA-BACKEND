@@ -59,7 +59,7 @@ router.patch(
 router.post('/initiate', authenticate, requireSslcommerzEnabled, validateBody(initPaymentSchema), paymentController.initiatePayment);
 router.get('/my-transactions', authenticate, validateQuery(paymentQuerySchema), paymentController.getMyTransactions);
 
-// SSLCommerz callbacks (disabled with 404 when PAYMENT_SSLCOMMERZ_ENABLED=false)
+// Optional SSLCommerz callbacks.
 router.all('/sslcommerz/success', requireSslcommerzEnabled, paymentController.sslcommerzSuccess);
 router.all('/sslcommerz/fail', requireSslcommerzEnabled, paymentController.sslcommerzFail);
 router.all('/sslcommerz/cancel', requireSslcommerzEnabled, paymentController.sslcommerzCancel);

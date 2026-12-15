@@ -17,9 +17,9 @@ const productVariantSchema = new mongoose.Schema(
       ref: "Product",
       required: [true, "Product reference is required"],
     },
-    size: { type: String, trim: true, default: "" }, // e.g. 'S', 'M', 'XL', '32'
-    color: { type: String, trim: true, default: "" }, // e.g. 'Navy Blue'
-    colorCode: { type: String, trim: true, default: "" }, // CSS hex e.g. '#1A237E'
+    size: { type: String, trim: true, default: "" }, // Size label.
+    color: { type: String, trim: true, default: "" }, // Color name.
+    colorCode: { type: String, trim: true, default: "" }, // Hex color.
     sku: {
       type: String,
       required: [true, "Variant SKU is required"],
@@ -53,7 +53,7 @@ const productVariantSchema = new mongoose.Schema(
     },
     isActive: { type: Boolean, default: true },
     images: { type: [variantImageSchema], default: [] },
-    weight: { type: Number, min: [0, "Weight cannot be negative"] }, // grams
+    weight: { type: Number, min: [0, "Weight cannot be negative"] }, // Grams.
   },
   {
     timestamps: true,

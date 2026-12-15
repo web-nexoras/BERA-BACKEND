@@ -142,7 +142,7 @@ async function expireDueOrdersBatch() {
     if (res?.orderStatus === "expired") expiredCount += 1;
   }
 
-  // Also send "expiring soon" reminders once when <= 2 hours remain.
+  // Send one reminder within two hours of expiry.
   const twoHoursLater = new Date(now.getTime() + 2 * 60 * 60 * 1000);
   const soonOrders = await Order.find({
     paymentMethod: { $ne: "cod" },
