@@ -108,10 +108,21 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
     }
   }
 
-  const cartQuery = userId ? { user: userId } : { sessionId };
-  const cart = await Cart.findOne(cartQuery)
+  // A guest cart can still be active when the customer signs in. Checkout
+  // requests carry the same session id as cart requests, so fall back to that
+  // cart when the account cart is empty or does not exist.
+  const accountCart = userId ? await Cart.findOne({ user: userId }) : null;
+  const cart = (accountCart?.items?.length ? accountCart : null)
+    || await Cart.findOne(userId ? { sessionId, user: null } : { sessionId })
     .populate('items.variant', 'price regularPrice stock sku size color product isActive')
     .populate('items.product', 'name images status isDeleted isActive category');
+
+  if (accountCart?.items?.length) {
+    await accountCart.populate([
+      { path: 'items.variant', select: 'price regularPrice stock sku size color product isActive' },
+      { path: 'items.product', select: 'name images status isDeleted isActive category' },
+    ]);
+  }
 
   if (!cart || cart.items.length === 0) throw new AppError('Your cart is empty', StatusCodes.BAD_REQUEST);
 
@@ -143,8 +154,7 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
     });
     if (existingOpen) {
       const existingPayment = await Payment.findOne({ order: existingOpen._id });
-      const clearQuery = { user: userId };
-      await Cart.findOneAndUpdate(clearQuery, { items: [], appliedCoupon: null });
+      await Cart.findByIdAndUpdate(cart._id, { items: [], appliedCoupon: null });
       return { order: existingOpen, payment: existingPayment, paymentUrl: null, reused: true };
     }
   }
@@ -270,8 +280,7 @@ async function checkout(userId, sessionId, data, paymentOptions = {}) {
     await session.endSession();
   }
 
-  const clearQuery = userId ? { user: userId } : { sessionId };
-  await Cart.findOneAndUpdate(clearQuery, { items: [], appliedCoupon: null });
+  await Cart.findByIdAndUpdate(cart._id, { items: [], appliedCoupon: null });
   const { delByPattern } = require('../../config/redis');
   await Promise.all([delByPattern('products:*'), delByPattern('product:*')]).catch(() => {});
 
