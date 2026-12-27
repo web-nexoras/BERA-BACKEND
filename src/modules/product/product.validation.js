@@ -70,6 +70,7 @@ const createProductSchema = z.object({
   isNewArrival: z.boolean().optional().default(false),
   isBestSeller: z.boolean().optional().default(false),
   basePrice: nonNegativePrice,
+  costPrice: optionalNonNegativeNumber('Cost price'),
   scheduledPublishAt: z
     .string()
     .datetime({ message: 'scheduledPublishAt must be a valid ISO 8601 date' })

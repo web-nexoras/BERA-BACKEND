@@ -58,6 +58,10 @@ const productSchema = new mongoose.Schema(
       required: [true, "Base price is required"],
       min: [0, "Price cannot be negative"],
     },
+    costPrice: {
+      type: Number,
+      min: [0, "Cost price cannot be negative"],
+    },
     status: {
       type: String,
       enum: {

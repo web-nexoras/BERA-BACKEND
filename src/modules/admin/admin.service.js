@@ -11,39 +11,130 @@ const { StatusCodes } = require('http-status-codes');
 const AppError = require('../../utils/AppError');
 const { getDhakaDayBounds, getDhakaYear } = require('../../utils/dhakaTime');
 
+const VALID_SALES_FILTER = {
+  softDeleted: { $ne: true },
+  orderStatus: { $nin: ['cancelled', 'expired', 'returned'] },
+  $or: [
+    { orderStatus: { $in: ['confirmed', 'processing', 'shipped', 'delivered'] } },
+    { paymentStatus: { $in: ['paid', 'overpaid', 'cod_collected'] } },
+  ],
+};
+
 async function getDashboardStats() {
   const { start: todayStart, end: todayEnd, dateKey } = getDhakaDayBounds();
   const cacheKey = `admin:dashboard_stats:${dateKey}`;
   const cached = await get(cacheKey);
   if (cached) return cached;
 
+  const liveOrderBase = { softDeleted: { $ne: true } };
+  const liveProductIds = await Product.find({ isDeleted: false }).distinct('_id');
+
   const [
     totalOrders, pendingOrders, confirmedOrders, processingOrders,
     shippedOrders, deliveredOrders, cancelledOrders,
     totalCustomers, totalProducts,
     lowStockVariants, outOfStockVariants,
-    revenueResult, todayRevenueResult, todayOrders, newCustomersToday,
+    salesOrders, todayOrders, newCustomersToday,
   ] = await Promise.all([
-    Order.countDocuments(),
-    Order.countDocuments({ orderStatus: 'pending' }),
-    Order.countDocuments({ orderStatus: 'confirmed' }),
-    Order.countDocuments({ orderStatus: 'processing' }),
-    Order.countDocuments({ orderStatus: 'shipped' }),
-    Order.countDocuments({ orderStatus: 'delivered' }),
-    Order.countDocuments({ orderStatus: 'cancelled' }),
+    Order.countDocuments(liveOrderBase),
+    Order.countDocuments({ ...liveOrderBase, orderStatus: 'pending' }),
+    Order.countDocuments({ ...liveOrderBase, orderStatus: 'confirmed' }),
+    Order.countDocuments({ ...liveOrderBase, orderStatus: 'processing' }),
+    Order.countDocuments({ ...liveOrderBase, orderStatus: 'shipped' }),
+    Order.countDocuments({ ...liveOrderBase, orderStatus: 'delivered' }),
+    Order.countDocuments({ ...liveOrderBase, orderStatus: 'cancelled' }),
     User.countDocuments({ role: 'customer' }),
     Product.countDocuments({ isDeleted: false, status: 'active' }),
-    ProductVariant.countDocuments({ $expr: { $and: [{ $lte: ['$stock', '$lowStockThreshold'] }, { $gt: ['$stock', 0] }] } }),
-    ProductVariant.countDocuments({ stock: 0 }),
-    Payment.aggregate([{ $match: { status: 'completed' } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
-    Payment.aggregate([{ $match: { status: 'completed', createdAt: { $gte: todayStart, $lt: todayEnd } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
-    Order.countDocuments({ createdAt: { $gte: todayStart, $lt: todayEnd } }),
+    ProductVariant.countDocuments({
+      product: { $in: liveProductIds },
+      isActive: { $ne: false },
+      $expr: { $and: [{ $lte: ['$stock', '$lowStockThreshold'] }, { $gt: ['$stock', 0] }] },
+    }),
+    ProductVariant.countDocuments({
+      product: { $in: liveProductIds },
+      isActive: { $ne: false },
+      stock: 0,
+    }),
+    Order.find(VALID_SALES_FILTER)
+      .select('pricing items createdAt')
+      .lean(),
+    Order.countDocuments({ ...liveOrderBase, createdAt: { $gte: todayStart, $lt: todayEnd } }),
     User.countDocuments({ role: 'customer', createdAt: { $gte: todayStart, $lt: todayEnd } }),
   ]);
 
+  // Look up variant cost prices AND product cost prices for accurate Net Profit calculation
+  const variantIds = Array.from(
+    new Set(
+      salesOrders.flatMap((o) =>
+        (o.items || []).map((it) => (it.variant ? String(it.variant) : null)).filter(Boolean),
+      ),
+    ),
+  );
+  const productIdsInOrders = Array.from(
+    new Set(
+      salesOrders.flatMap((o) =>
+        (o.items || []).map((it) => (it.product ? String(it.product) : null)).filter(Boolean),
+      ),
+    ),
+  );
+  const [variantCosts, productCosts] = await Promise.all([
+    variantIds.length
+      ? ProductVariant.find({ _id: { $in: variantIds } }).select('costPrice').lean()
+      : [],
+    productIdsInOrders.length
+      ? Product.find({ _id: { $in: productIdsInOrders } }).select('costPrice').lean()
+      : [],
+  ]);
+  const variantCostMap = new Map(variantCosts.map((v) => [String(v._id), Number(v.costPrice)]));
+  const productCostMap = new Map(productCosts.map((p) => [String(p._id), Number(p.costPrice)]));
+
+  let totalRevenue = 0;
+  let revenueToday = 0;
+  let totalProductSales = 0;
+  let totalCost = 0;
+  let totalItemsSold = 0;
+  let itemsSoldToday = 0;
+  let hasCostPricesConfigured = false;
+
+  for (const order of salesOrders) {
+    const orderTotal = Number(order.pricing?.total || 0);
+    const orderSubtotal = Number(order.pricing?.subtotal || 0);
+    const orderDiscount = Number(order.pricing?.discountAmount || 0);
+    const isToday = order.createdAt >= todayStart && order.createdAt < todayEnd;
+
+    totalRevenue += orderTotal;
+    totalProductSales += Math.max(0, orderSubtotal - orderDiscount);
+    if (isToday) revenueToday += orderTotal;
+
+    for (const item of order.items || []) {
+      const qty = Math.max(0, Number(item.quantity || 0));
+      totalItemsSold += qty;
+      if (isToday) itemsSoldToday += qty;
+      const vCost = variantCostMap.get(String(item.variant));
+      const pCost = productCostMap.get(String(item.product));
+      const unitCost =
+        Number.isFinite(vCost) && vCost > 0
+          ? vCost
+          : Number.isFinite(pCost) && pCost > 0
+            ? pCost
+            : 0;
+      if (unitCost > 0) {
+        hasCostPricesConfigured = true;
+        totalCost += unitCost * qty;
+      }
+    }
+  }
+
+  const totalProfit = Math.max(0, Math.round((totalProductSales - totalCost) * 100) / 100);
+
   const stats = {
-    totalRevenue: revenueResult[0]?.total || 0,
-    revenueToday: todayRevenueResult[0]?.total || 0,
+    totalRevenue: Math.round(totalRevenue * 100) / 100,
+    revenueToday: Math.round(revenueToday * 100) / 100,
+    totalProfit,
+    totalCost: Math.round(totalCost * 100) / 100,
+    hasCostPricesConfigured,
+    totalItemsSold,
+    itemsSoldToday,
     totalOrders,
     ordersToday: todayOrders,
     pendingOrders, confirmedOrders, processingOrders, shippedOrders, deliveredOrders, cancelledOrders,
@@ -51,21 +142,84 @@ async function getDashboardStats() {
     totalProducts, lowStockVariants, outOfStockVariants,
   };
 
-  await set(cacheKey, stats, 300); // Five-minute cache.
+  await set(cacheKey, stats, 15); // Short 15s cache so dashboard stays live.
   return stats;
 }
 
 async function getMonthlySalesData(year = getDhakaYear()) {
   const start = new Date(Date.UTC(year, 0, 1) - 6 * 60 * 60 * 1000);
   const end = new Date(Date.UTC(year + 1, 0, 1) - 6 * 60 * 60 * 1000);
-  const result = await Payment.aggregate([
-    { $match: { status: 'completed', createdAt: { $gte: start, $lt: end } } },
-    { $group: { _id: { $month: { date: '$createdAt', timezone: 'Asia/Dhaka' } }, revenue: { $sum: '$amount' }, count: { $sum: 1 } } },
-    { $sort: { '_id': 1 } },
-  ]);
 
-  const months = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, revenue: 0, orders: 0 }));
-  result.forEach((r) => { months[r._id - 1] = { month: r._id, revenue: r.revenue, orders: r.count }; });
+  const orders = await Order.find({
+    ...VALID_SALES_FILTER,
+    createdAt: { $gte: start, $lt: end },
+  })
+    .select('pricing items createdAt')
+    .lean();
+
+  const variantIds = Array.from(
+    new Set(
+      orders.flatMap((o) =>
+        (o.items || []).map((it) => (it.variant ? String(it.variant) : null)).filter(Boolean),
+      ),
+    ),
+  );
+  const productIds = Array.from(
+    new Set(
+      orders.flatMap((o) =>
+        (o.items || []).map((it) => (it.product ? String(it.product) : null)).filter(Boolean),
+      ),
+    ),
+  );
+  const [variantCosts, productCosts] = await Promise.all([
+    variantIds.length
+      ? ProductVariant.find({ _id: { $in: variantIds } }).select('costPrice').lean()
+      : [],
+    productIds.length
+      ? Product.find({ _id: { $in: productIds } }).select('costPrice').lean()
+      : [],
+  ]);
+  const variantCostMap = new Map(variantCosts.map((v) => [String(v._id), Number(v.costPrice)]));
+  const productCostMap = new Map(productCosts.map((p) => [String(p._id), Number(p.costPrice)]));
+
+  const months = Array.from({ length: 12 }, (_, i) => ({
+    month: i + 1,
+    revenue: 0,
+    profit: 0,
+    orders: 0,
+  }));
+
+  for (const order of orders) {
+    // Convert UTC date to Asia/Dhaka (UTC+6) month index
+    const dhakaDate = new Date(new Date(order.createdAt).getTime() + 6 * 60 * 60 * 1000);
+    const monthIdx = dhakaDate.getUTCMonth();
+    const bucket = months[monthIdx];
+    if (!bucket) continue;
+
+    const orderTotal = Number(order.pricing?.total || 0);
+    const orderProductSales = Math.max(
+      0,
+      Number(order.pricing?.subtotal || 0) - Number(order.pricing?.discountAmount || 0),
+    );
+    let orderCost = 0;
+    for (const item of order.items || []) {
+      const qty = Math.max(0, Number(item.quantity || 0));
+      const vCost = variantCostMap.get(String(item.variant));
+      const pCost = productCostMap.get(String(item.product));
+      const unitCost =
+        Number.isFinite(vCost) && vCost > 0
+          ? vCost
+          : Number.isFinite(pCost) && pCost > 0
+            ? pCost
+            : 0;
+      orderCost += unitCost * qty;
+    }
+
+    bucket.revenue = Math.round((bucket.revenue + orderTotal) * 100) / 100;
+    bucket.profit = Math.round((bucket.profit + Math.max(0, orderProductSales - orderCost)) * 100) / 100;
+    bucket.orders += 1;
+  }
+
   return months;
 }
 
