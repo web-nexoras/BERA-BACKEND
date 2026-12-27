@@ -11,8 +11,13 @@ const PaymentAttempt = require("./paymentAttempt.model");
 const Settings = require("../admin/settings.model");
 const User = require("../auth/auth.model");
 const { sanitizePhoneNumber } = require("../../utils/helpers");
-const { maskNumberValue, recordAuditLog } = require("../audit/auditLog.service");
-const { formatPaymentNumberDisplay } = require("../admin/paymentSettings.service");
+const {
+  maskNumberValue,
+  recordAuditLog,
+} = require("../audit/auditLog.service");
+const {
+  formatPaymentNumberDisplay,
+} = require("../admin/paymentSettings.service");
 const { uploadHardenedImage } = require("../../utils/imageUpload");
 const { expireSingleOrderIfDue } = require("../order/orderExpiry.service");
 const {
@@ -35,10 +40,16 @@ const PROVIDER_LABELS = {
 };
 
 function validateAndNormalizeTrxId(provider, rawTrxId) {
-  const trxId = String(rawTrxId || "").trim().toUpperCase().replace(/\s+/g, "");
+  const trxId = String(rawTrxId || "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "");
   const pattern = TRX_PATTERNS[provider];
   if (!pattern) {
-    throw new AppError("Unsupported manual payment provider.", StatusCodes.BAD_REQUEST);
+    throw new AppError(
+      "Unsupported manual payment provider.",
+      StatusCodes.BAD_REQUEST,
+    );
   }
   if (!pattern.test(trxId)) {
     throw new AppError(
@@ -50,14 +61,30 @@ function validateAndNormalizeTrxId(provider, rawTrxId) {
 }
 
 function isDuplicateTrxIdError(err) {
-  return err?.code === 11000 && Boolean(
-    err.keyPattern?.trxId || err.keyValue?.trxId || String(err.message).includes("trxId"),
+  return (
+    err?.code === 11000 &&
+    Boolean(
+      err.keyPattern?.trxId ||
+      err.keyValue?.trxId ||
+      String(err.message).includes("trxId"),
+    )
   );
 }
 
-async function submitManualPayment({ userId, orderId, provider, trxId: rawTrxId, senderNumber: rawSender, screenshotBuffer = null, reqMeta = {} }) {
+async function submitManualPayment({
+  userId,
+  orderId,
+  provider,
+  trxId: rawTrxId,
+  senderNumber: rawSender,
+  screenshotBuffer = null,
+  reqMeta = {},
+}) {
   if (!PROVIDER_LABELS[provider]) {
-    throw new AppError("Unsupported mobile banking provider.", StatusCodes.BAD_REQUEST);
+    throw new AppError(
+      "Unsupported mobile banking provider.",
+      StatusCodes.BAD_REQUEST,
+    );
   }
 
   let order = await Order.findOne({ _id: orderId, user: userId });
@@ -66,17 +93,29 @@ async function submitManualPayment({ userId, orderId, provider, trxId: rawTrxId,
   }
   order = await expireSingleOrderIfDue(order);
   if (order.orderStatus === "expired" || order.orderStatus === "cancelled") {
-    throw new AppError(`Cannot submit payment for a ${order.orderStatus} order.`, StatusCodes.CONFLICT);
+    throw new AppError(
+      `Cannot submit payment for a ${order.orderStatus} order.`,
+      StatusCodes.CONFLICT,
+    );
   }
   if (["paid", "overpaid", "cod_collected"].includes(order.paymentStatus)) {
-    throw new AppError("This order has already been paid.", StatusCodes.CONFLICT);
+    throw new AppError(
+      "This order has already been paid.",
+      StatusCodes.CONFLICT,
+    );
   }
 
   const settings = await Settings.getSettings();
   const maxAttempts = Number(settings.maxManualPaymentAttempts ?? 5);
-  if (order.manualSubmissionLocked || Number(order.manualSubmissionAttempts || 0) >= maxAttempts) {
+  if (
+    order.manualSubmissionLocked ||
+    Number(order.manualSubmissionAttempts || 0) >= maxAttempts
+  ) {
     if (!order.manualSubmissionLocked) {
-      await Order.updateOne({ _id: order._id }, { $set: { manualSubmissionLocked: true } });
+      await Order.updateOne(
+        { _id: order._id },
+        { $set: { manualSubmissionLocked: true } },
+      );
     }
     throw new AppError(
       "Too many payment verification attempts on this order. Please contact customer support.",
@@ -86,13 +125,19 @@ async function submitManualPayment({ userId, orderId, provider, trxId: rawTrxId,
 
   const methodCfg = settings.manualPaymentMethods?.[provider];
   if (!methodCfg?.enabled || !methodCfg?.number) {
-    throw new AppError(`${PROVIDER_LABELS[provider]} manual payment is currently unavailable.`, StatusCodes.CONFLICT);
+    throw new AppError(
+      `${PROVIDER_LABELS[provider]} manual payment is currently unavailable.`,
+      StatusCodes.CONFLICT,
+    );
   }
 
   const trxId = validateAndNormalizeTrxId(provider, rawTrxId);
   const senderNumber = sanitizePhoneNumber(rawSender);
   if (!senderNumber) {
-    throw new AppError("Please provide a valid Bangladeshi sender mobile number (01[3-9]XXXXXXXX).", StatusCodes.BAD_REQUEST);
+    throw new AppError(
+      "Please provide a valid Bangladeshi sender mobile number (01[3-9]XXXXXXXX).",
+      StatusCodes.BAD_REQUEST,
+    );
   }
 
   // Check TrxID before upload.
@@ -107,40 +152,49 @@ async function submitManualPayment({ userId, orderId, provider, trxId: rawTrxId,
   let screenshotUrl = "";
   let screenshotPublicId = "";
   if (screenshotBuffer) {
-    const uploaded = await uploadHardenedImage(screenshotBuffer, "bera-fashion/payment-proofs");
+    const uploaded = await uploadHardenedImage(
+      screenshotBuffer,
+      "bera-fashion/payment-proofs",
+    );
     screenshotUrl = uploaded.url;
     screenshotPublicId = uploaded.publicId;
   }
 
   // Calculate amount server-side.
-  const remainingBalance = Number(order.balanceDue || 0) > 0
-    ? Number(order.balanceDue)
-    : Number(order.pricing.total);
+  const remainingBalance =
+    Number(order.balanceDue || 0) > 0
+      ? Number(order.balanceDue)
+      : Number(order.pricing.total);
 
   let attempt;
   const session = await mongoose.startSession();
   try {
     session.startTransaction();
     try {
-      [attempt] = await PaymentAttempt.create([{
-        order: order._id,
-        user: userId || null,
-        method: provider,
-        provider,
-        paymentChannel: "mobile_banking",
-        receivingNumber: methodCfg.number,
-        receivingNumberMasked: maskNumberValue(methodCfg.number),
-        receivingAccountType: methodCfg.accountType || "Personal",
-        trxId,
-        senderNumber,
-        senderNumberMasked: maskNumberValue(senderNumber),
-        expectedAmount: remainingBalance,
-        screenshotUrl,
-        screenshotPublicId,
-        status: "awaiting_verification",
-        submittedAt: new Date(),
-        submittedIp: reqMeta.ip || "",
-      }], { session });
+      [attempt] = await PaymentAttempt.create(
+        [
+          {
+            order: order._id,
+            user: userId || null,
+            method: provider,
+            provider,
+            paymentChannel: "mobile_banking",
+            receivingNumber: methodCfg.number,
+            receivingNumberMasked: maskNumberValue(methodCfg.number),
+            receivingAccountType: methodCfg.accountType || "Personal",
+            trxId,
+            senderNumber,
+            senderNumberMasked: maskNumberValue(senderNumber),
+            expectedAmount: remainingBalance,
+            screenshotUrl,
+            screenshotPublicId,
+            status: "awaiting_verification",
+            submittedAt: new Date(),
+            submittedIp: reqMeta.ip || "",
+          },
+        ],
+        { session },
+      );
     } catch (err) {
       if (isDuplicateTrxIdError(err)) {
         throw new AppError(
@@ -208,7 +262,11 @@ async function submitManualPayment({ userId, orderId, provider, trxId: rawTrxId,
     targetId: String(attempt._id),
     ip: reqMeta.ip || "",
     userAgent: reqMeta.userAgent || "",
-    newValueMasked: { provider, senderMasked: attempt.senderNumberMasked, expectedAmount: remainingBalance },
+    newValueMasked: {
+      provider,
+      senderMasked: attempt.senderNumberMasked,
+      expectedAmount: remainingBalance,
+    },
     metadata: { orderId: String(order._id), orderNumber: order.orderNumber },
   });
 
@@ -217,7 +275,9 @@ async function submitManualPayment({ userId, orderId, provider, trxId: rawTrxId,
       const user = await User.findById(userId).select("name email").lean();
       if (user?.email) await sendPaymentSubmittedEmail(user, order, attempt);
     } catch (e) {
-      logger.error("Failed sending payment submitted email", { error: e.message });
+      logger.error("Failed sending payment submitted email", {
+        error: e.message,
+      });
     }
   };
   if (env.NODE_ENV === "test") await notify();
@@ -226,11 +286,19 @@ async function submitManualPayment({ userId, orderId, provider, trxId: rawTrxId,
   return { order, attempt };
 }
 
-async function correctManualTrxId({ userId, orderId, trxId: rawTrxId, reqMeta = {} }) {
+async function correctManualTrxId({
+  userId,
+  orderId,
+  trxId: rawTrxId,
+  reqMeta = {},
+}) {
   const order = await Order.findOne({ _id: orderId, user: userId });
   if (!order) throw new AppError("Order not found.", StatusCodes.NOT_FOUND);
   if (order.paymentStatus !== "awaiting_verification") {
-    throw new AppError("Transaction ID can only be corrected while payment awaits verification.", StatusCodes.CONFLICT);
+    throw new AppError(
+      "Transaction ID can only be corrected while payment awaits verification.",
+      StatusCodes.CONFLICT,
+    );
   }
 
   const latestAttempt = await PaymentAttempt.findOne({
@@ -238,15 +306,24 @@ async function correctManualTrxId({ userId, orderId, trxId: rawTrxId, reqMeta = 
     status: "awaiting_verification",
   }).sort({ createdAt: -1 });
   if (!latestAttempt) {
-    throw new AppError("No pending payment submission found to correct.", StatusCodes.NOT_FOUND);
+    throw new AppError(
+      "No pending payment submission found to correct.",
+      StatusCodes.NOT_FOUND,
+    );
   }
   if ((latestAttempt.correctionCount || 0) >= 1) {
-    throw new AppError("You can only correct the Transaction ID once while unverified.", StatusCodes.CONFLICT);
+    throw new AppError(
+      "You can only correct the Transaction ID once while unverified.",
+      StatusCodes.CONFLICT,
+    );
   }
 
   const newTrxId = validateAndNormalizeTrxId(latestAttempt.provider, rawTrxId);
   if (newTrxId === latestAttempt.trxId) {
-    throw new AppError("New Transaction ID must be different from the current one.", StatusCodes.BAD_REQUEST);
+    throw new AppError(
+      "New Transaction ID must be different from the current one.",
+      StatusCodes.BAD_REQUEST,
+    );
   }
 
   const oldTrxId = latestAttempt.trxId;
@@ -265,7 +342,10 @@ async function correctManualTrxId({ userId, orderId, trxId: rawTrxId, reqMeta = 
     throw err;
   }
 
-  await Payment.updateOne({ order: order._id }, { $set: { transactionId: newTrxId } });
+  await Payment.updateOne(
+    { order: order._id },
+    { $set: { transactionId: newTrxId } },
+  );
   await recordAuditLog({
     actor: userId,
     actorRole: "customer",
@@ -281,7 +361,15 @@ async function correctManualTrxId({ userId, orderId, trxId: rawTrxId, reqMeta = 
   return { order, attempt: latestAttempt };
 }
 
-async function verifyManualPaymentByAdmin({ adminId, orderId, action, receivedAmount, rejectionReason, adminNote, reqMeta = {} }) {
+async function verifyManualPaymentByAdmin({
+  adminId,
+  orderId,
+  action,
+  receivedAmount,
+  rejectionReason,
+  adminNote,
+  reqMeta = {},
+}) {
   const order = await Order.findById(orderId);
   if (!order) throw new AppError("Order not found.", StatusCodes.NOT_FOUND);
 
@@ -290,16 +378,24 @@ async function verifyManualPaymentByAdmin({ adminId, orderId, action, receivedAm
     status: { $in: ["awaiting_verification", "partial"] },
   }).sort({ createdAt: -1 });
   if (!attempt) {
-    throw new AppError("No submitted payment awaiting verification was found for this order.", StatusCodes.CONFLICT);
+    throw new AppError(
+      "No submitted payment awaiting verification was found for this order.",
+      StatusCodes.CONFLICT,
+    );
   }
 
-  const adminUser = await User.findById(adminId).select("name email role").lean();
+  const adminUser = await User.findById(adminId)
+    .select("name email role")
+    .lean();
   const now = new Date();
 
   if (action === "reject") {
     const reason = String(rejectionReason || "").trim();
     if (reason.length < 4) {
-      throw new AppError("A rejection reason of at least 4 characters is required.", StatusCodes.BAD_REQUEST);
+      throw new AppError(
+        "A rejection reason of at least 4 characters is required.",
+        StatusCodes.BAD_REQUEST,
+      );
     }
 
     const session = await mongoose.startSession();
@@ -337,7 +433,11 @@ async function verifyManualPaymentByAdmin({ adminId, orderId, action, receivedAm
         { session, returnDocument: "after" },
       );
 
-      await Payment.updateOne({ order: order._id }, { $set: { status: "failed" } }, { session });
+      await Payment.updateOne(
+        { order: order._id },
+        { $set: { status: "failed" } },
+        { session },
+      );
       await session.commitTransaction();
     } catch (err) {
       if (session.inTransaction()) await session.abortTransaction();
@@ -355,7 +455,10 @@ async function verifyManualPaymentByAdmin({ adminId, orderId, action, receivedAm
       targetId: String(order._id),
       ip: reqMeta.ip || "",
       userAgent: reqMeta.userAgent || "",
-      oldValueMasked: { paymentStatus: order.paymentStatus, trxId: attempt.trxId },
+      oldValueMasked: {
+        paymentStatus: order.paymentStatus,
+        trxId: attempt.trxId,
+      },
       newValueMasked: { paymentStatus: "rejected", reason },
       note: reason,
     });
@@ -364,13 +467,23 @@ async function verifyManualPaymentByAdmin({ adminId, orderId, action, receivedAm
       try {
         const customer = order.user
           ? await User.findById(order.user).select("name email").lean()
-          : { name: order.shippingAddress?.recipientName, email: order.shippingAddress?.email || order.guestEmail };
+          : {
+              name: order.shippingAddress?.recipientName,
+              email: order.shippingAddress?.email || order.guestEmail,
+            };
         if (customer?.email) {
           const retryUrl = `${(env.FRONTEND_URL || "http://localhost:3000").replace(/\/$/, "")}/account/orders/${order._id}?pay=1`;
-          await sendPaymentRejectedEmail(customer, updatedOrder, attempt, retryUrl);
+          await sendPaymentRejectedEmail(
+            customer,
+            updatedOrder,
+            attempt,
+            retryUrl,
+          );
         }
       } catch (e) {
-        logger.error("Failed sending payment rejected email", { error: e.message });
+        logger.error("Failed sending payment rejected email", {
+          error: e.message,
+        });
       }
     };
     if (env.NODE_ENV === "test") await notifyReject();
@@ -382,12 +495,17 @@ async function verifyManualPaymentByAdmin({ adminId, orderId, action, receivedAm
   // Check amount against balance.
   const receivedNum = Number(receivedAmount);
   if (!Number.isFinite(receivedNum) || receivedNum <= 0) {
-    throw new AppError("Enter the actual amount received (> 0 BDT).", StatusCodes.BAD_REQUEST);
+    throw new AppError(
+      "Enter the actual amount received (> 0 BDT).",
+      StatusCodes.BAD_REQUEST,
+    );
   }
 
   const orderTotal = Number(order.pricing.total);
   const previousReceived = Number(order.receivedAmount || 0);
-  const cumulativeReceived = Number((previousReceived + receivedNum).toFixed(2));
+  const cumulativeReceived = Number(
+    (previousReceived + receivedNum).toFixed(2),
+  );
   const diff = Number((cumulativeReceived - orderTotal).toFixed(2));
 
   let nextPaymentStatus;
@@ -404,9 +522,11 @@ async function verifyManualPaymentByAdmin({ adminId, orderId, action, receivedAm
   } else if (diff === 0) {
     nextPaymentStatus = "paid";
     nextAttemptStatus = "paid";
-    nextOrderStatus = order.orderStatus === "awaiting_payment" || order.orderStatus === "pending"
-      ? "confirmed"
-      : order.orderStatus;
+    nextOrderStatus =
+      order.orderStatus === "awaiting_payment" ||
+      order.orderStatus === "pending"
+        ? "confirmed"
+        : order.orderStatus;
   } else {
     const noteTrimmed = String(adminNote || "").trim();
     if (noteTrimmed.length < 4) {
@@ -417,9 +537,11 @@ async function verifyManualPaymentByAdmin({ adminId, orderId, action, receivedAm
     }
     nextPaymentStatus = "overpaid";
     nextAttemptStatus = "overpaid";
-    nextOrderStatus = order.orderStatus === "awaiting_payment" || order.orderStatus === "pending"
-      ? "confirmed"
-      : order.orderStatus;
+    nextOrderStatus =
+      order.orderStatus === "awaiting_payment" ||
+      order.orderStatus === "pending"
+        ? "confirmed"
+        : order.orderStatus;
     overpaidBy = diff;
   }
 
@@ -498,7 +620,10 @@ async function verifyManualPaymentByAdmin({ adminId, orderId, action, receivedAm
     targetId: String(order._id),
     ip: reqMeta.ip || "",
     userAgent: reqMeta.userAgent || "",
-    oldValueMasked: { paymentStatus: order.paymentStatus, receivedAmount: previousReceived },
+    oldValueMasked: {
+      paymentStatus: order.paymentStatus,
+      receivedAmount: previousReceived,
+    },
     newValueMasked: {
       paymentStatus: nextPaymentStatus,
       receivedAmount: cumulativeReceived,
@@ -513,7 +638,10 @@ async function verifyManualPaymentByAdmin({ adminId, orderId, action, receivedAm
     try {
       const customer = order.user
         ? await User.findById(order.user).select("name email").lean()
-        : { name: order.shippingAddress?.recipientName, email: order.shippingAddress?.email || order.guestEmail };
+        : {
+            name: order.shippingAddress?.recipientName,
+            email: order.shippingAddress?.email || order.guestEmail,
+          };
       if (customer?.email) {
         if (nextPaymentStatus === "partial") {
           await sendPaymentPartialEmail(customer, updatedOrder, attempt);
@@ -522,7 +650,9 @@ async function verifyManualPaymentByAdmin({ adminId, orderId, action, receivedAm
         }
       }
     } catch (e) {
-      logger.error("Failed sending payment verification email", { error: e.message });
+      logger.error("Failed sending payment verification email", {
+        error: e.message,
+      });
     }
   };
   if (env.NODE_ENV === "test") await notifyVerified();
