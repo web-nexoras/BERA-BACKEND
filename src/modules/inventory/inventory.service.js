@@ -15,7 +15,7 @@ async function getInventory(query = {}) {
   const limit = Math.min(Math.max(1, Number(query.limit) || 20), 100);
   const skip = getSkip(page, limit);
 
-  const filter = {};
+  const filter = { isActive: { $ne: false } };
   if (query.stockStatus === 'low_stock') {
     filter.$expr = { $and: [{ $lte: ['$stock', '$lowStockThreshold'] }, { $gt: ['$stock', 0] }] };
   } else if (query.stockStatus === 'out_of_stock') {
@@ -24,14 +24,12 @@ async function getInventory(query = {}) {
     filter.stock = { $gt: 0 };
   }
 
-  const productFilter = {};
+  const productFilter = { isDeleted: false };
   if (query.product) productFilter._id = query.product;
   if (query.category) productFilter.category = query.category;
   if (query.brand) productFilter.brand = query.brand;
-  if (Object.keys(productFilter).length) {
-    const productIds = await Product.find(productFilter).distinct('_id');
-    filter.product = { $in: productIds };
-  }
+  const productIds = await Product.find(productFilter).distinct('_id');
+  filter.product = { $in: productIds };
 
   const sortMap = {
     stock_asc: { stock: 1 },
@@ -125,16 +123,23 @@ async function getStockHistory(variantId, query = {}) {
 }
 
 async function getLowStockProducts() {
+  const liveProductIds = await Product.find({ isDeleted: false }).distinct('_id');
   return ProductVariant.find({
+    product: { $in: liveProductIds },
     $expr: { $and: [{ $lte: ['$stock', '$lowStockThreshold'] }, { $gt: ['$stock', 0] }] },
-    isActive: true,
+    isActive: { $ne: false },
   })
     .populate('product', 'name sku images')
     .lean();
 }
 
 async function getOutOfStockProducts() {
-  return ProductVariant.find({ stock: 0, isActive: true })
+  const liveProductIds = await Product.find({ isDeleted: false }).distinct('_id');
+  return ProductVariant.find({
+    product: { $in: liveProductIds },
+    stock: 0,
+    isActive: { $ne: false },
+  })
     .populate('product', 'name sku images')
     .lean();
 }

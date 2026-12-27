@@ -285,6 +285,7 @@ async function deleteProduct(id) {
     { returnDocument: 'after' },
   );
   if (!product) throw new AppError('Product not found', StatusCodes.NOT_FOUND);
+  await ProductVariant.updateMany({ product: id }, { $set: { isActive: false } });
   logger.info('Product soft-deleted', { id });
   await Promise.all([del(`product:${id}`), del(`product:${product.slug}`), delByPattern('products:*')]);
 }

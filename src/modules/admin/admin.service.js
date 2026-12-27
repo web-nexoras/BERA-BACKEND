@@ -141,7 +141,8 @@ async function getDailyReportStats(reportDate = getDhakaDayBounds().dateKey) {
 }
 
 async function getInventoryReport() {
-  return ProductVariant.find()
+  const liveProductIds = await Product.find({ isDeleted: false }).distinct('_id');
+  return ProductVariant.find({ product: { $in: liveProductIds }, isActive: { $ne: false } })
     .populate('product', 'name sku')
     .select('sku size color stock lowStockThreshold price product')
     .lean();
