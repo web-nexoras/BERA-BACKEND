@@ -18,7 +18,7 @@ const router = express.Router();
 
 const chatMessageLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 25,
+  max: 60,
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => env.NODE_ENV === 'test',

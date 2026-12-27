@@ -56,7 +56,7 @@ async function getOrCreateCustomerSession({ visitorId, user = null }) {
 
   const messages = await ChatMessage.find({ session: session._id })
     .sort({ createdAt: 1 })
-    .limit(60)
+    .limit(200)
     .lean();
 
   return { session: session.toObject(), messages };
@@ -177,7 +177,7 @@ async function getAdminChatSessionById(sessionId) {
 
   const messages = await ChatMessage.find({ session: session._id })
     .sort({ createdAt: 1 })
-    .limit(120)
+    .limit(250)
     .lean();
 
   return { session, messages };

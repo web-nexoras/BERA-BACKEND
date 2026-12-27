@@ -59,7 +59,6 @@ const chatSessionSchema = new mongoose.Schema(
     lastMessageAt: {
       type: Date,
       default: Date.now,
-      index: true,
     },
     unreadByAdmin: {
       type: Number,
@@ -78,6 +77,8 @@ const chatSessionSchema = new mongoose.Schema(
 );
 
 chatSessionSchema.index({ status: 1, lastMessageAt: -1 });
+// Automatically remove inactive chat sessions 15 days after their last message
+chatSessionSchema.index({ lastMessageAt: 1 }, { expireAfterSeconds: 15 * 24 * 60 * 60 });
 
 const ChatSession = mongoose.model('ChatSession', chatSessionSchema);
 

@@ -59,6 +59,8 @@ const chatMessageSchema = new mongoose.Schema(
 );
 
 chatMessageSchema.index({ session: 1, createdAt: 1 });
+// Automatically remove chat messages after 15 days to keep database storage lean
+chatMessageSchema.index({ createdAt: 1 }, { expireAfterSeconds: 15 * 24 * 60 * 60 });
 
 const ChatMessage = mongoose.model('ChatMessage', chatMessageSchema);
 
