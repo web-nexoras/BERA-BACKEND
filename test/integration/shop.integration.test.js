@@ -1548,3 +1548,197 @@ test('COD-only checkout hides prepaid methods, rejects non-COD requests, and ign
   assert.equal(await Order.exists({ _id: placed.body.data.order._id }), null);
   assert.equal(await Payment.exists({ order: placed.body.data.order._id }), null);
 });
+
+
+test('AI Support Chat answers live stock/colours, guides ordering without placing orders, escalates critical issues, and supports admin takeover', async () => {
+  const admin = await makeUser('admin');
+  const customer = await makeUser('customer');
+  const { product } = await makeCatalog({ price: 1450, stock: 7 });
+  const visitorId = 'visitor-chat-test-001';
+
+  // 1. Initial session creation returns welcome message.
+  const sessionRes = await request(app)
+    .get('/api/v1/chat/session')
+    .query({ visitorId });
+  assert.equal(sessionRes.status, 200, JSON.stringify(sessionRes.body));
+  assert.equal(sessionRes.body.data.session.status, 'ai_active');
+  assert.equal(sessionRes.body.data.messages.length, 1);
+
+  // 2. Live stock, colour & size inquiry returns real DB stock and suggested product link.
+  const stockMsg = await request(app)
+    .post('/api/v1/chat/message')
+    .send({ visitorId, message: `Is ${product.name} available in stock and what colour?` });
+  assert.equal(stockMsg.status, 201, JSON.stringify(stockMsg.body));
+  assert.ok(stockMsg.body.data.replyMessage);
+  assert.match(stockMsg.body.data.replyMessage.text, /7/i);
+  assert.ok(
+    stockMsg.body.data.replyMessage.suggestedProducts.some((p) => p.slug === product.slug),
+    JSON.stringify(stockMsg.body.data.replyMessage.suggestedProducts),
+  );
+
+  // 3. Direct order request guides the customer step-by-step and NEVER places an order.
+  const orderGuideMsg = await request(app)
+    .post('/api/v1/chat/message')
+    .send({ visitorId, message: 'Please place an order for me right now' });
+  assert.equal(orderGuideMsg.status, 201);
+  assert.match(orderGuideMsg.body.data.replyMessage.text, /product page|checkout|Add to Cart|Order now/i);
+  assert.equal(await Order.countDocuments(), 0);
+
+  // 4. Critical complaint escalates session to needs_human and captures phone number.
+  const escalateMsg = await request(app)
+    .post('/api/v1/chat/message')
+    .send({ visitorId, message: 'My sweater arrived damaged, I need a refund urgently. 01711223344' });
+  assert.equal(escalateMsg.status, 201);
+  assert.equal(escalateMsg.body.data.session.status, 'needs_human');
+  assert.equal(escalateMsg.body.data.session.customerPhone, '01711223344');
+  assert.equal(escalateMsg.body.data.replyMessage.escalated, true);
+
+  const sessionId = escalateMsg.body.data.session._id;
+
+  // 5. Non-admin cannot access admin chat inbox.
+  const forbiddenRes = await request(app)
+    .get('/api/v1/chat/admin/sessions')
+    .set('Authorization', bearer(customer));
+  assert.equal(forbiddenRes.status, 403);
+
+  // 6. Admin lists sessions and sees escalated count.
+  const adminList = await request(app)
+    .get('/api/v1/chat/admin/sessions')
+    .set('Authorization', bearer(admin));
+  assert.equal(adminList.status, 200, JSON.stringify(adminList.body));
+  assert.ok(adminList.body.data.needsHumanCount >= 1);
+  assert.ok(adminList.body.data.sessions.some((s) => String(s._id) === String(sessionId)));
+
+  // 7. Admin replies manually -> switches to human_active and pauses AI.
+  const adminReply = await request(app)
+    .post(`/api/v1/chat/admin/sessions/${sessionId}/reply`)
+    .set('Authorization', bearer(admin))
+    .send({ message: 'Hi! Our support lead is checking your replacement right now.' });
+  assert.equal(adminReply.status, 201, JSON.stringify(adminReply.body));
+  assert.equal(adminReply.body.data.session.status, 'human_active');
+
+  const followUpWhileHuman = await request(app)
+    .post('/api/v1/chat/message')
+    .send({ visitorId, message: 'Thank you, waiting for your call.' });
+  assert.equal(followUpWhileHuman.status, 201);
+  assert.equal(followUpWhileHuman.body.data.replyMessage, null);
+
+  // 8. Admin hands chat back to AI -> ai_active.
+  const handBack = await request(app)
+    .patch(`/api/v1/chat/admin/sessions/${sessionId}/status`)
+    .set('Authorization', bearer(admin))
+    .send({ status: 'ai_active' });
+  assert.equal(handBack.status, 200);
+  assert.equal(handBack.body.data.status, 'ai_active');
+});
+
+
+test('Admin Banner Management supports image upload, public listing, update/replace, reorder, delete, and RBAC', async () => {
+  const cloudinary = require('cloudinary').v2;
+  const sharp = require('sharp');
+  const prevUploadStream = cloudinary.uploader.upload_stream;
+  const prevDestroy = cloudinary.uploader.destroy;
+  let uploadCounter = 0;
+  const destroyedIds = [];
+
+  cloudinary.uploader.upload_stream = (_options, cb) => {
+    uploadCounter += 1;
+    const id = `bera/banners/test-banner-${uploadCounter}`;
+    return {
+      end: () =>
+        cb(null, {
+          secure_url: `https://res.cloudinary.com/bera-test/image/upload/${id}.webp`,
+          public_id: id,
+          width: 1600,
+          height: 800,
+          format: 'webp',
+        }),
+    };
+  };
+  cloudinary.uploader.destroy = async (publicId) => {
+    destroyedIds.push(publicId);
+    return { result: 'ok' };
+  };
+
+  try {
+    const admin = await makeUser('admin');
+    const customer = await makeUser('customer');
+    const pngBuffer = await sharp({
+      create: { width: 64, height: 32, channels: 3, background: { r: 128, g: 0, b: 0 } },
+    })
+      .png()
+      .toBuffer();
+
+    // Non-admin blocked from uploading banners
+    const forbidden = await request(app)
+      .post('/api/v1/banners')
+      .set('Authorization', bearer(customer))
+      .field('title', 'Unauthorized Banner')
+      .attach('image', pngBuffer, { filename: 'banner.png', contentType: 'image/png' });
+    assert.equal(forbidden.status, 403);
+
+    // Admin uploads two hero banners
+    const create1 = await request(app)
+      .post('/api/v1/banners')
+      .set('Authorization', bearer(admin))
+      .field('placement', 'hero')
+      .field('eyebrow', 'Winter Edit')
+      .field('title', 'Warmth tailored to')
+      .field('highlight', 'your style.')
+      .field('subtitle', 'Soft merino sweaters and cozy knits.')
+      .field('ctaLabel', 'Shop Winter')
+      .field('ctaHref', '/products?isNewArrival=true')
+      .attach('image', pngBuffer, { filename: 'hero1.png', contentType: 'image/png' });
+    assert.equal(create1.status, 201, JSON.stringify(create1.body));
+    const banner1Id = create1.body.data._id;
+
+    const create2 = await request(app)
+      .post('/api/v1/banners')
+      .set('Authorization', bearer(admin))
+      .field('placement', 'hero')
+      .field('title', 'Festive Elegance')
+      .attach('image', pngBuffer, { filename: 'hero2.png', contentType: 'image/png' });
+    assert.equal(create2.status, 201, JSON.stringify(create2.body));
+    const banner2Id = create2.body.data._id;
+
+    // Public endpoint returns active hero slides in sort order
+    const pubRes = await request(app).get('/api/v1/banners');
+    assert.equal(pubRes.status, 200);
+    assert.equal(pubRes.body.data.hero.length, 2);
+    assert.equal(String(pubRes.body.data.hero[0]._id), String(banner1Id));
+
+    // Reorder slides -> banner2 becomes first
+    const reorderRes = await request(app)
+      .patch('/api/v1/banners/reorder')
+      .set('Authorization', bearer(admin))
+      .send({ orderedIds: [banner2Id, banner1Id] });
+    assert.equal(reorderRes.status, 200, JSON.stringify(reorderRes.body));
+
+    const pubAfterReorder = await request(app).get('/api/v1/banners');
+    assert.equal(String(pubAfterReorder.body.data.hero[0]._id), String(banner2Id));
+
+    // Update banner1 image -> old Cloudinary asset deleted
+    const updateRes = await request(app)
+      .put(`/api/v1/banners/${banner1Id}`)
+      .set('Authorization', bearer(admin))
+      .field('title', 'Updated Winter Headline')
+      .attach('image', pngBuffer, { filename: 'hero1-new.png', contentType: 'image/png' });
+    assert.equal(updateRes.status, 200, JSON.stringify(updateRes.body));
+    assert.equal(updateRes.body.data.title, 'Updated Winter Headline');
+    assert.ok(destroyedIds.includes('bera/banners/test-banner-1'));
+
+    // Delete banner2 -> removed from public listing and storage
+    const delRes = await request(app)
+      .delete(`/api/v1/banners/${banner2Id}`)
+      .set('Authorization', bearer(admin));
+    assert.equal(delRes.status, 200);
+    assert.ok(destroyedIds.includes('bera/banners/test-banner-2'));
+
+    const pubFinal = await request(app).get('/api/v1/banners');
+    assert.equal(pubFinal.body.data.hero.length, 1);
+    assert.equal(String(pubFinal.body.data.hero[0]._id), String(banner1Id));
+  } finally {
+    cloudinary.uploader.upload_stream = prevUploadStream;
+    cloudinary.uploader.destroy = prevDestroy;
+  }
+});
