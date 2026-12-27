@@ -166,7 +166,7 @@ const envSchema = z.object({
   // AI Support Chat Agent (Google Gemini API)
   AI_CHAT_ENABLED: booleanFlag(true),
   GEMINI_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
-  GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
 }).superRefine((config, ctx) => {
   const provider = config.EMAIL_PROVIDER === 'auto'
     ? (config.BREVO_API_KEY ? 'brevo' : 'smtp')

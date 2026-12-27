@@ -1564,6 +1564,23 @@ test('AI Support Chat answers live stock/colours, guides ordering without placin
   assert.equal(sessionRes.body.data.session.status, 'ai_active');
   assert.equal(sessionRes.body.data.messages.length, 1);
 
+  // 1b. Greeting "hi" replies like a human and NEVER dumps products.
+  const hiMsg = await request(app)
+    .post('/api/v1/chat/message')
+    .send({ visitorId, message: 'hi' });
+  assert.equal(hiMsg.status, 201);
+  assert.equal(hiMsg.body.data.replyMessage.suggestedProducts.length, 0);
+  assert.match(hiMsg.body.data.replyMessage.text, /hi|help|welcome|sohojogita/i);
+
+  // 1c. Asking for a colour not in stock ("black kichu ase?") honestly says unavailable and does NOT dump unrelated products.
+  const missingColorMsg = await request(app)
+    .post('/api/v1/chat/message')
+    .send({ visitorId, message: 'black kichu ase?' });
+  assert.equal(missingColorMsg.status, 201);
+  assert.equal(missingColorMsg.body.data.replyMessage.suggestedProducts.length, 0);
+  assert.match(missingColorMsg.body.data.replyMessage.text, /black/i);
+  assert.match(missingColorMsg.body.data.replyMessage.text, /nei|don't have|নেই/i);
+
   // 2. Live stock, colour & size inquiry returns real DB stock and suggested product link.
   const stockMsg = await request(app)
     .post('/api/v1/chat/message')

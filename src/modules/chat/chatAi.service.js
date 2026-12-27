@@ -20,8 +20,72 @@ const DELIVERY_POLICY_KEYWORDS_RE =
 const OFF_TOPIC_KEYWORDS_RE =
   /(write (me )?(code|python|javascript|essay|poem)|solve this math|weather today|who is the president|prime minister|cricket score|football match|recipe for|tell me a joke)/i;
 
+const GREETING_ONLY_RE =
+  /^(hi+|hey+|hello+|hlw|hlo|yo|salam|assalamu\s*alaikum|as-salamu\s*alaikum|good\s*(morning|afternoon|evening)|kemon\s*achen|kmn\s*achen|হাই|হ্যালো|হেলো|সালাম|আসসালামু\s*আলাইকুম|কেমন\s*আছেন)[\s!?.،,]*$/i;
+
+const THANKS_ONLY_RE =
+  /^(thanks?|thank\s*you|thx|ty|ok+|okay|alright|got\s*it|thik\s*ase|accha|acha|dhonnobad|bye|allah\s*hafez|ধন্যবাদ|ঠিক\s*আছে|আচ্ছা|আল্লাহ\s*হাফেজ)[\s!?.،,]*$/i;
+
+const BROWSE_ALL_RE =
+  /(ki ki (product|item|jinish|dress|collection)?\s*(ase|ache)|show (me )?(all |your )?(products?|collection|items?)|all products?|what do you (have|sell)|কি কি (প্রোডাক্ট|কালেকশন)?\s*আছে|সব প্রোডাক্ট)/i;
+
+const COLOR_ALIASES = [
+  { canonical: 'Black', patterns: ['black', 'kalo', 'কালো'] },
+  { canonical: 'White', patterns: ['white', 'off white', 'off-white', 'sada', 'সাদা'] },
+  { canonical: 'Navy', patterns: ['navy', 'navy blue'] },
+  { canonical: 'Blue', patterns: ['blue', 'nil', 'নীল'] },
+  { canonical: 'Maroon', patterns: ['maroon', 'burgundy', 'wine', 'মেরুন'] },
+  { canonical: 'Red', patterns: ['red', 'lal', 'লাল'] },
+  { canonical: 'Pink', patterns: ['pink', 'blush', 'rose', 'golapi', 'গোলাপি'] },
+  { canonical: 'Green', patterns: ['green', 'emerald', 'olive', 'sobuj', 'সবুজ'] },
+  { canonical: 'Brown', patterns: ['brown', 'camel', 'beige', 'tan', 'chocolate', 'খয়েরি'] },
+  { canonical: 'Grey', patterns: ['grey', 'gray', 'ash', 'charcoal', 'ধূসর'] },
+  { canonical: 'Cream', patterns: ['cream', 'ivory', 'ক্রিম'] },
+  { canonical: 'Yellow', patterns: ['yellow', 'mustard', 'holud', 'হলুদ'] },
+  { canonical: 'Purple', patterns: ['purple', 'lavender', 'beguni', 'বেগুনি'] },
+];
+
+const SIZE_RE = /\b(xxs|xs|s|m|l|xl|xxl|2xl|3xl|free\s*size|free)\b/i;
+
+const STOP_WORDS = new Set([
+  'hi', 'hello', 'hey', 'hlw', 'hlo', 'salam', 'assalamu', 'alaikum', 'vai', 'bhai', 'apu',
+  'please', 'plz', 'pls', 'tell', 'show', 'me', 'give', 'price', 'koto', 'stock', 'ase',
+  'ache', 'kina', 'koyta', 'available', 'color', 'colour', 'colors', 'colours', 'size',
+  'sizes', 'order', 'want', 'need', 'buy', 'kichu', 'kisu', 'kon', 'konta', 'kono', 'any',
+  'do', 'you', 'have', 'is', 'are', 'the', 'in', 'of', 'for', 'a', 'an', 'and', 'or', 'what',
+  'which', 'how', 'much', 'many', 'left', 'there', 'this', 'that', 'with', 'er', 'ta', 'te',
+  'আছে', 'কিনা', 'কয়টা', 'দাম', 'কত', 'কোনো', 'কিছু', 'কালার', 'সাইজ', 'স্টক', 'হবে',
+]);
+
 function escapeRegex(value) {
   return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function detectRequestedColor(text) {
+  const lower = String(text || '').toLowerCase();
+  for (const entry of COLOR_ALIASES) {
+    for (const pat of entry.patterns) {
+      const re = /[\u0980-\u09FF]/.test(pat)
+        ? new RegExp(escapeRegex(pat), 'i')
+        : new RegExp(`\\b${escapeRegex(pat)}\\b`, 'i');
+      if (re.test(lower)) {
+        return entry.canonical;
+      }
+    }
+  }
+  return '';
+}
+
+function detectLanguageStyle(text) {
+  if (/[\u0980-\u09FF]/.test(text)) return 'bn';
+  if (
+    /\b(ase|ache|koto|koyta|kichu|kisu|kina|kivabe|korbo|korte|vai|bhai|apu|kemon|kmn|dhonnobad|thik|amr|apnr|apnar|kalo|sada|lal|nil|golapi|sobuj|salam|assalamu)\b/i.test(
+      text,
+    )
+  ) {
+    return 'banglish';
+  }
+  return 'en';
 }
 
 function serializeProductForAi(product, variants) {
@@ -58,20 +122,50 @@ function serializeProductForAi(product, variants) {
   };
 }
 
-async function searchCatalogProducts({ query = '', color = '', size = '', inStockOnly = false, limit = 6 } = {}) {
+async function getAvailableStoreColors() {
+  const colors = await ProductVariant.distinct('color', { isActive: true, stock: { $gt: 0 } });
+  return colors.map((c) => String(c || '').trim()).filter(Boolean).slice(0, 12);
+}
+
+async function searchCatalogProducts({
+  query = '',
+  color = '',
+  size = '',
+  inStockOnly = false,
+  limit = 6,
+} = {}) {
   const safeLimit = Math.min(Math.max(1, Number(limit) || 6), 12);
   const cleanQuery = String(query || '').trim();
   const cleanColor = String(color || '').trim();
   const cleanSize = String(size || '').trim();
+  const hasSpecificCriteria = Boolean(cleanQuery || cleanColor || cleanSize);
 
   const filter = { isDeleted: false, isActive: true, status: 'active' };
   let products = [];
 
-  if (cleanQuery) {
+  if (cleanColor && !cleanQuery) {
+    const colorRe = new RegExp(escapeRegex(cleanColor), 'i');
+    const matchedVariants = await ProductVariant.find({ isActive: true, color: colorRe })
+      .select('product')
+      .lean();
+    const variantProductIds = matchedVariants.map((v) => v.product);
+    products = await Product.find({
+      ...filter,
+      $or: [
+        ...(variantProductIds.length ? [{ _id: { $in: variantProductIds } }] : []),
+        { name: colorRe },
+        { tags: colorRe },
+      ],
+    })
+      .populate('category', 'name slug')
+      .populate('brand', 'name slug')
+      .limit(safeLimit)
+      .lean();
+  } else if (cleanQuery) {
     const terms = cleanQuery
       .split(/\s+/)
-      .map((t) => t.replace(/[^\p{L}\p{N}-]/gu, ''))
-      .filter((t) => t.length >= 2)
+      .map((t) => t.replace(/[^\p{L}\p{N}-]/gu, '').toLowerCase())
+      .filter((t) => t.length >= 2 && !STOP_WORDS.has(t))
       .slice(0, 5);
 
     if (terms.length > 0) {
@@ -97,12 +191,11 @@ async function searchCatalogProducts({ query = '', color = '', size = '', inStoc
       })
         .populate('category', 'name slug')
         .populate('brand', 'name slug')
-        .limit(safeLimit)
+        .limit(safeLimit * 2)
         .lean();
     }
-  }
-
-  if (products.length === 0) {
+  } else if (!hasSpecificCriteria) {
+    // Only return general browse items when no specific query/color/size was requested
     products = await Product.find(filter)
       .populate('category', 'name slug')
       .populate('brand', 'name slug')
@@ -127,16 +220,18 @@ async function searchCatalogProducts({ query = '', color = '', size = '', inStoc
 
   let results = products.map((p) => serializeProductForAi(p, byProduct.get(String(p._id)) || []));
 
+  // Strict color filter — never return unrelated colours if the requested colour is absent
   if (cleanColor) {
     const colorRe = new RegExp(escapeRegex(cleanColor), 'i');
-    const colorFiltered = results.filter((p) => p.colors.some((c) => colorRe.test(c)));
-    if (colorFiltered.length > 0) results = colorFiltered;
+    results = results.filter(
+      (p) => p.colors.some((c) => colorRe.test(c)) || colorRe.test(p.name),
+    );
   }
 
+  // Strict size filter
   if (cleanSize) {
     const sizeRe = new RegExp(`^${escapeRegex(cleanSize)}$`, 'i');
-    const sizeFiltered = results.filter((p) => p.sizes.some((s) => sizeRe.test(s)));
-    if (sizeFiltered.length > 0) results = sizeFiltered;
+    results = results.filter((p) => p.sizes.some((s) => sizeRe.test(s)));
   }
 
   if (inStockOnly) {
@@ -177,7 +272,8 @@ async function trackCustomerOrder({ orderNumber = '', phone = '' } = {}) {
   if (!cleanOrder || !cleanPhone) {
     return {
       found: false,
-      message: 'Both order number (e.g. BERA-261215-0001) and the phone number used on the order are required for privacy.',
+      message:
+        'Both order number (e.g. BERA-261215-0001) and the phone number used on the order are required for privacy.',
     };
   }
   try {
@@ -186,24 +282,34 @@ async function trackCustomerOrder({ orderNumber = '', phone = '' } = {}) {
   } catch {
     return {
       found: false,
-      message: 'No matching order was found for that order number and phone number. Please double-check both.',
+      message:
+        'No matching order was found for that order number and phone number. Please double-check both.',
     };
   }
 }
 
-const GEMINI_SYSTEM_INSTRUCTION = `You are BERA Assistant, the official customer support concierge for BERA FASHION (an online fashion store in Bangladesh).
+const GEMINI_SYSTEM_INSTRUCTION = `You are a friendly, polite human customer support representative for BERA FASHION (an online fashion store in Bangladesh).
 
-STRICT RULES:
-1. TONE: Always be warm, polite, respectful, and professional. Match the customer's language naturally (Bangla, Banglish, or English). Keep answers clear, concise, and easy to read.
-2. LIVE DATA ONLY: Always use the provided tools (search_products, get_store_info, track_order) to check live stock counts, available colours, available sizes, prices (in BDT ৳), delivery charges, and order status. NEVER guess or make up stock quantities, colours, sizes, or prices.
-3. NEVER PLACE ORDERS DIRECTLY: You CANNOT place, confirm, or submit an order on behalf of the customer. Whenever a customer wants to buy or asks you to order for them, politely explain that they can place the order directly on the website and guide them step-by-step:
-   - Open the product link shown below
-   - Select their preferred Colour, Size, and Quantity
-   - Tap "Order now" (or "Add to bag" → Checkout)
-   - Fill in their delivery address and confirm payment.
-4. CRITICAL ISSUES & HUMAN HANDOFF: If a customer reports a damaged/wrong item, refund dispute, payment issue, missing parcel, or explicitly asks to speak with an admin/human, immediately call the escalate_to_human tool and politely reassure them that our support team has been notified and will follow up shortly.
-5. WEBSITE-ONLY SCOPE: Only assist with BERA FASHION products, stock, sizing, ordering guidance, shipping, returns, and order tracking. Politely decline unrelated general topics (coding, homework, politics, weather, etc.) and offer to help with shopping at BERA FASHION.
-6. SECURITY: Never ask for passwords, mobile banking PINs, OTPs, or card numbers.`;
+HOW YOU MUST BEHAVE (VERY IMPORTANT):
+1. TALK LIKE A REAL HUMAN:
+   - Be warm, natural, respectful, and brief (usually 1–3 short sentences).
+   - Match the customer's exact language: if they write in Bangla, reply in Bangla; if Banglish (e.g., "black kichu ase?"), reply naturally in polite Banglish/Bangla; if English, reply in English.
+   - NEVER sound robotic or repeat long template messages.
+2. GREETINGS & SMALL TALK:
+   - If the customer only says "Hi", "Hello", "Assalamu Alaikum", "Kemon achen?", etc., ONLY greet them back warmly and ask how you can help (e.g., "Hi! আমি কীভাবে আপনার সহযোগিতা করতে পারি?" or "Wa Alaikum Assalam! কেমন আছেন? কীভাবে সাহায্য করতে পারি?").
+   - NEVER call search_products or dump product lists when the customer only greets you or says thanks/ok!
+3. ANSWER ONLY WHAT THE CUSTOMER ASKED:
+   - Stay laser-focused on the customer's specific question. Do NOT give unrelated information or dump the whole store catalog.
+   - If the customer asks for a specific colour (e.g. "black kichu ase?"), product, or size, call search_products with that exact filter.
+   - If search_products returns 0 matching items, honestly and politely say that colour/item is not available right now (you may mention the real available colours returned by the tool if helpful). NEVER pretend unrelated products match!
+4. LIVE DATA ONLY:
+   - Always use search_products, get_store_info, or track_order for live stock counts, colours, sizes, prices (BDT ৳), delivery charges, and order tracking. Never guess numbers.
+5. NEVER PLACE ORDERS DIRECTLY:
+   - You cannot place or submit an order for the customer. If they ask to order, politely guide them step-by-step: open the product page → select Colour & Size → tap "Order now" → enter delivery address & confirm.
+6. CRITICAL ISSUES & HUMAN HANDOFF:
+   - If the customer reports a damaged/wrong product, refund issue, complaint, or asks for an admin/human, immediately call escalate_to_human and reassure them politely that our team will follow up.
+7. WEBSITE-ONLY SCOPE & SECURITY:
+   - Only help with BERA FASHION shopping, stock, delivery, returns, and orders. Politely decline unrelated topics. Never ask for passwords, PINs, OTPs, or card numbers.`;
 
 const GEMINI_TOOLS = [
   {
@@ -211,20 +317,33 @@ const GEMINI_TOOLS = [
       {
         name: 'search_products',
         description:
-          'Search live BERA FASHION products in MongoDB to check exact prices, total stock count, per-variant stock by colour and size, and whether an item is in stock or out of stock.',
+          'Search live BERA FASHION products in MongoDB. Pass ONLY the specific product keyword, colour, or size the customer asked about. Leave all parameters empty ONLY when the customer explicitly asks to browse all products.',
         parameters: {
           type: 'OBJECT',
           properties: {
-            query: { type: 'STRING', description: 'Product name, keyword, fabric, or category (leave empty to browse featured/available products).' },
-            color: { type: 'STRING', description: 'Optional colour filter such as Navy Blue, Maroon, Black, White.' },
-            size: { type: 'STRING', description: 'Optional size filter such as S, M, L, XL, Free.' },
-            inStockOnly: { type: 'BOOLEAN', description: 'Set true to return only products currently in stock.' },
+            query: {
+              type: 'STRING',
+              description: 'Specific product name or category keyword (e.g. "sweater", "palazzo", "t-shirt").',
+            },
+            color: {
+              type: 'STRING',
+              description: 'Exact colour requested by the customer (e.g. "Black", "Navy Blue", "Maroon", "Pink").',
+            },
+            size: {
+              type: 'STRING',
+              description: 'Optional size filter such as S, M, L, XL, Free.',
+            },
+            inStockOnly: {
+              type: 'BOOLEAN',
+              description: 'Set true to return only products currently in stock.',
+            },
           },
         },
       },
       {
         name: 'get_store_info',
-        description: 'Get live BERA FASHION delivery charges (Inside/Outside Dhaka), active payment methods, return policy, contact details, and how-to-order steps.',
+        description:
+          'Get live BERA FASHION delivery charges (Inside/Outside Dhaka), payment methods, return policy, and how-to-order steps.',
         parameters: { type: 'OBJECT', properties: {} },
       },
       {
@@ -241,7 +360,8 @@ const GEMINI_TOOLS = [
       },
       {
         name: 'escalate_to_human',
-        description: 'Flag a critical or unresolved customer issue (damaged product, refund dispute, payment error, or request for human support) so the store admin sees it immediately.',
+        description:
+          'Flag a critical or unresolved customer issue (damaged product, refund dispute, complaint, or request for human support) so the store admin sees it immediately.',
         parameters: {
           type: 'OBJECT',
           properties: {
@@ -259,7 +379,7 @@ async function runGeminiAgent({ history, userMessage }) {
   const apiKey = env.GEMINI_API_KEY;
   if (!apiKey) return null;
 
-  const model = env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const contents = history.slice(-12).map((msg) => ({
@@ -279,8 +399,8 @@ async function runGeminiAgent({ history, userMessage }) {
         contents,
         tools: GEMINI_TOOLS,
         generationConfig: {
-          temperature: 0.35,
-          maxOutputTokens: 600,
+          temperature: 0.4,
+          maxOutputTokens: 450,
         },
       },
       { timeout: 12_000 },
@@ -325,7 +445,12 @@ async function runGeminiAgent({ history, userMessage }) {
             sizes: item.sizes,
           });
         }
-        resultData = { count: items.length, products: items };
+        const availableColors = items.length === 0 && args.color ? await getAvailableStoreColors() : [];
+        resultData = {
+          count: items.length,
+          products: items,
+          ...(availableColors.length ? { availableColorsInStore: availableColors } : {}),
+        };
       } else if (name === 'get_store_info') {
         resultData = await getStoreInfoAndPolicies();
       } else if (name === 'track_order') {
@@ -354,24 +479,56 @@ async function runGeminiAgent({ history, userMessage }) {
 
 async function runLiveDbFallbackAgent({ userMessage }) {
   const text = String(userMessage || '').trim();
-  const isBanglaScript = /[\u0980-\u09FF]/.test(text);
+  const lang = detectLanguageStyle(text);
+  const isBangla = lang === 'bn';
+  const isBanglish = lang === 'banglish';
 
+  // 1. Pure greetings — respond naturally like a human, never dump products!
+  if (GREETING_ONLY_RE.test(text)) {
+    const isSalam = /(salam|assalamu|সালাম|আসসালামু)/i.test(text);
+    let reply;
+    if (isSalam) {
+      reply = isBangla
+        ? 'ওয়ালাইকুম আসসালাম! কেমন আছেন? BERA FASHION-এ স্বাগতম। আমি কীভাবে আপনার সহযোগিতা করতে পারি?'
+        : 'Wa Alaikum Assalam! Kemon achen? BERA FASHION-e swagotom. Ami kivabe apnar sohojogita korte pari?';
+    } else if (isBangla) {
+      reply = 'হাই! BERA FASHION-এ স্বাগতম। আমি কীভাবে আপনার সহযোগিতা করতে পারি?';
+    } else if (isBanglish) {
+      reply = 'Hi! BERA FASHION-e swagotom. Ami kivabe apnar sohojogita korte pari?';
+    } else {
+      reply = 'Hi! Welcome to BERA FASHION. How can I help you today?';
+    }
+    return { text: reply, suggestedProducts: [], escalation: null };
+  }
+
+  // 2. Thanks / OK / Bye — polite short human response, no product dump
+  if (THANKS_ONLY_RE.test(text)) {
+    const reply = isBangla
+      ? 'ধন্যবাদ! আর কোনো কিছু জানার থাকলে নির্দ্বিধায় মেসেজ করুন।'
+      : isBanglish
+        ? 'Welcome! Ar kono kichu janar thakle nirdidhay message korben.'
+        : "You're very welcome! Feel free to message anytime if you need anything else.";
+    return { text: reply, suggestedProducts: [], escalation: null };
+  }
+
+  // 3. Off-topic
   if (OFF_TOPIC_KEYWORDS_RE.test(text)) {
     return {
-      text: isBanglaScript
-        ? 'দুঃখিত, আমি শুধুমাত্র BERA FASHION-এর প্রোডাক্ট, স্টক, সাইজ, কালার, ডেলিভারি ও অর্ডার সংক্রান্ত বিষয়ে সাহায্য করতে পারি। আমাদের কোনো পোশাক বা অর্ডার নিয়ে জানতে চাইলে বলুন!'
-        : 'I appreciate your message! I am here specifically to help with BERA FASHION products, live stock, colours/sizes, delivery info, and order guidance. How may I assist you with your shopping today?',
+      text: isBangla
+        ? 'দুঃখিত, আমি শুধুমাত্র BERA FASHION-এর প্রোডাক্ট, স্টক, সাইজ, কালার, ডেলিভারি ও অর্ডার সংক্রান্ত বিষয়ে সাহায্য করতে পারি।'
+        : 'I can only help with BERA FASHION products, stock, colours, sizes, delivery, and orders. Let me know what you are looking for!',
       suggestedProducts: [],
       escalation: null,
     };
   }
 
+  // 4. Critical complaints / human handoff
   if (CRITICAL_KEYWORDS_RE.test(text)) {
     const phoneMatch = text.match(/01[3-9]\d{8}/);
     return {
-      text: isBanglaScript
-        ? 'আপনার অসুবিধার জন্য আমরা আন্তরিকভাবে দুঃখিত। আমি আপনার মেসেজটি আমাদের সাপোর্ট টিমের কাছে অগ্রাধিকার ভিত্তিতে পাঠিয়ে দিয়েছি। অনুগ্রহ করে আপনার অর্ডার নম্বর ও ফোন নম্বর শেয়ার করুন, আমাদের অ্যাডমিন টিম দ্রুত আপনার সাথে যোগাযোগ করবে।'
-        : 'I am truly sorry for any inconvenience. I have flagged your message for our BERA support team so an admin can review it personally. Please share your order number and phone number if you have not already, and our team will reach out shortly.',
+      text: isBangla
+        ? 'আপনার অসুবিধার জন্য আমরা আন্তরিকভাবে দুঃখিত। আমি আপনার মেসেজটি আমাদের সাপোর্ট টিমের কাছে পাঠিয়ে দিয়েছি। অনুগ্রহ করে আপনার অর্ডার নম্বর ও ফোন নম্বর শেয়ার করুন, আমাদের টিম দ্রুত আপনার সাথে যোগাযোগ করবে।'
+        : 'I am truly sorry for the inconvenience. I have forwarded your message to our support team so an admin can assist you personally. Please share your order number and phone number if you have not already.',
       suggestedProducts: [],
       escalation: {
         reason: text.slice(0, 400),
@@ -380,12 +537,13 @@ async function runLiveDbFallbackAgent({ userMessage }) {
     };
   }
 
+  // 5. Order tracking
   const orderMatch = text.match(/\b(BERA-\d{6}-\d{4}|NF-\d{4}-[A-Z0-9]+)\b/i);
   const phoneMatch = text.match(/01[3-9]\d{8}/);
   if (orderMatch) {
     if (!phoneMatch) {
       return {
-        text: `Thank you for sharing order ${orderMatch[1].toUpperCase()}. For your privacy, please also share the 11-digit phone number used on this order so I can check its live status for you.`,
+        text: `Thank you for sharing order ${orderMatch[1].toUpperCase()}. Please also share the 11-digit phone number used on this order so I can check its live status for you.`,
         suggestedProducts: [],
         escalation: null,
       };
@@ -393,51 +551,97 @@ async function runLiveDbFallbackAgent({ userMessage }) {
     const tracked = await trackCustomerOrder({ orderNumber: orderMatch[1], phone: phoneMatch[0] });
     if (tracked.found) {
       return {
-        text: `Here is the live update for order **${tracked.orderNumber}**:\n• Order Status: ${tracked.status}\n• Payment Status: ${tracked.paymentStatus}\n• Total: ৳${tracked.totals?.total ?? 0}\nPlease let me know if you need any further help!`,
+        text: `Order **${tracked.orderNumber}** status:\n• Order: ${tracked.status}\n• Payment: ${tracked.paymentStatus}\n• Total: ৳${tracked.totals?.total ?? 0}`,
         suggestedProducts: [],
         escalation: null,
       };
     }
-    return {
-      text: tracked.message,
-      suggestedProducts: [],
-      escalation: null,
-    };
+    return { text: tracked.message, suggestedProducts: [], escalation: null };
   }
 
   const store = await getStoreInfoAndPolicies();
 
+  // 6. Ordering guide (strictly never places an order)
   if (ORDER_GUIDE_KEYWORDS_RE.test(text)) {
     return {
-      text: isBanglaScript
-        ? `অর্ডার করার নিয়ম খুবই সহজ (আমি সরাসরি অর্ডার প্লেস করি না, তবে আপনাকে গাইড করছি):\n১. পছন্দের প্রোডাক্টে ক্লিক করে ডিটেইল পেজে যান।\n২. আপনার পছন্দের **Colour**, **Size** এবং **Quantity** সিলেক্ট করুন।\n৩. **Order now** (অথবা **Add to bag** → Checkout) বাটনে ক্লিক করুন।\n৪. আপনার ডেলিভারি ঠিকানা দিন এবং পেমেন্ট মেথড সিলেক্ট করে অর্ডার কনফার্ম করুন।\n\nডেলিভারি চার্জ: ঢাকার ভেতরে ৳${store.deliveryChargeInsideDhaka} এবং ঢাকার বাইরে ৳${store.deliveryChargeOutsideDhaka}।`
-        : `I'd be happy to guide you! For your security, I cannot place orders directly, so here is how to order in a few quick steps:\n1. Open the product page you like.\n2. Select your preferred **Colour**, **Size**, and **Quantity**.\n3. Click **Order now** (or **Add to bag** → Cart → Checkout).\n4. Enter your delivery address and confirm your payment option.\n\nDelivery charge: ৳${store.deliveryChargeInsideDhaka} inside Dhaka, ৳${store.deliveryChargeOutsideDhaka} outside Dhaka.`,
+      text: isBangla
+        ? `অর্ডার করার নিয়ম খুবই সহজ:\n১. পছন্দের প্রোডাক্টে ক্লিক করে ডিটেইল পেজে যান।\n২. Colour, Size এবং Quantity সিলেক্ট করুন।\n৩. **Order now** বাটনে ক্লিক করে ঠিকানা দিয়ে অর্ডার কনফার্ম করুন।\n\nডেলিভারি চার্জ: ঢাকার ভেতরে ৳${store.deliveryChargeInsideDhaka}, বাইরে ৳${store.deliveryChargeOutsideDhaka}।`
+        : `Here is how you can place an order directly on the website:\n1. Open the product page you like.\n2. Select your preferred Colour, Size, and Quantity.\n3. Tap **Order now** (or **Add to bag** → Checkout), enter your address, and confirm.\n\nDelivery charge: ৳${store.deliveryChargeInsideDhaka} inside Dhaka, ৳${store.deliveryChargeOutsideDhaka} outside Dhaka.`,
       suggestedProducts: [],
       escalation: null,
     };
   }
 
-  if (DELIVERY_POLICY_KEYWORDS_RE.test(text) && !/(stock|color|colour|size|sweater|sweatshirt|turtleneck|cardigan|কয়টা|আছে)/i.test(text)) {
-    const paymentLabels = [
-      ...(store.codEnabled ? ['Cash on Delivery (COD)'] : []),
-      ...store.mobileBankingEnabled.map((m) => m.toUpperCase()),
-    ];
+  // 7. Delivery / Return / Payment policy
+  if (
+    DELIVERY_POLICY_KEYWORDS_RE.test(text) &&
+    !/(stock|color|colour|size|sweater|sweatshirt|turtleneck|cardigan|palazzo|shirt|কয়টা)/i.test(text)
+  ) {
     return {
-      text: `Here are our current store details at **${store.storeName}**:\n• Delivery charge: ৳${store.deliveryChargeInsideDhaka} inside Dhaka, ৳${store.deliveryChargeOutsideDhaka} outside Dhaka.\n• Delivery time: ${store.deliveryTimeline}\n• Payment options: ${paymentLabels.length ? paymentLabels.join(', ') : 'Cash on Delivery'}.\n• Returns: ${store.returnPolicy}\n\nWould you like me to check stock or colours for any specific item?`,
+      text: isBangla
+        ? `ডেলিভারি ও রিটার্ন তথ্য:\n• ঢাকার ভেতরে ডেলিভারি চার্জ ৳${store.deliveryChargeInsideDhaka} (১–২ কর্মদিবস)\n• ঢাকার বাইরে ৳${store.deliveryChargeOutsideDhaka} (৩–৫ কর্মদিবস)\n• পেমেন্ট: Cash on Delivery (COD)\n• রিটার্ন: ৭ দিনের সহজ রিটার্ন/এক্সচেঞ্জ সুবিধা।`
+        : `Delivery & policy details:\n• Inside Dhaka: ৳${store.deliveryChargeInsideDhaka} (1–2 working days)\n• Outside Dhaka: ৳${store.deliveryChargeOutsideDhaka} (3–5 working days)\n• Payment: Cash on Delivery (COD)\n• Returns: ${store.returnPolicy}`,
       suggestedProducts: [],
       escalation: null,
     };
   }
 
-  // Live catalog search for product/stock/color/size questions
-  const cleanedQuery = text
-    .replace(/(hi|hello|assalamu alaikum|salam|vai|bhai|apu|please|tell me|show me|price|koto|stock|ase|kina|ache|koyta|available|color|colour|size|order|want|need|buy)/gi, ' ')
-    .trim();
+  // 8. Specific colour / size / product search (STRICT — never dumps unrelated items!)
+  const requestedColor = detectRequestedColor(text);
+  const sizeMatch = text.match(SIZE_RE);
+  const requestedSize = sizeMatch ? sizeMatch[1].replace(/\s*size/i, '').trim() : '';
 
-  const products = await searchCatalogProducts({ query: cleanedQuery, limit: 4 });
+  const cleanedTerms = text
+    .split(/\s+/)
+    .map((t) => t.replace(/[^\p{L}\p{N}-]/gu, '').toLowerCase())
+    .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
+
+  // Remove color words from query when color is already extracted separately
+  const colorWordSet = new Set(COLOR_ALIASES.flatMap((c) => c.patterns.map((p) => p.toLowerCase())));
+  const productOnlyQuery = cleanedTerms.filter((t) => !colorWordSet.has(t)).join(' ');
+
+  const isBrowseAll = BROWSE_ALL_RE.test(text);
+
+  if (!isBrowseAll && !requestedColor && !requestedSize && !productOnlyQuery) {
+    return {
+      text: isBangla
+        ? 'জি, বলুন! আপনি কোন প্রোডাক্ট, কালার, সাইজ বা ডেলিভারি সম্পর্কে জানতে চাচ্ছেন? নাম বা কালার বললেই আমি এখনই স্টক চেক করে জানাচ্ছি।'
+        : isBanglish
+          ? 'Ji bolun! Apni kon product, color, size ba delivery somporke jante chachhen? Nam ba color bollei ami ekhoni live stock check kore dicchi.'
+          : 'Sure! Which product, colour, size, or delivery detail would you like me to check for you?',
+      suggestedProducts: [],
+      escalation: null,
+    };
+  }
+
+  const products = await searchCatalogProducts({
+    query: isBrowseAll ? '' : productOnlyQuery,
+    color: requestedColor,
+    size: requestedSize,
+    limit: 4,
+  });
+
   if (!products.length) {
+    if (requestedColor) {
+      const availableColors = await getAvailableStoreColors();
+      const colorListText = availableColors.length ? availableColors.join(', ') : '';
+      return {
+        text: isBangla
+          ? `দুঃখিত, এই মুহূর্তে **${requestedColor}** কালারের কোনো প্রোডাক্ট স্টকে নেই।${colorListText ? ` বর্তমানে আমাদের কাছে ${colorListText} কালারগুলো অ্যাভেইলেবল আছে।` : ''}`
+          : isBanglish
+            ? `Sorry, ei muhurte **${requestedColor}** color-er kono product stock-e nei.${colorListText ? ` Bortomane amader kache ${colorListText} color-gulo available ase.` : ''}`
+            : `Sorry, we currently don't have any **${requestedColor}** items in stock.${colorListText ? ` Available colours right now: ${colorListText}.` : ''}`,
+        suggestedProducts: [],
+        escalation: null,
+      };
+    }
+
     return {
-      text: 'Thank you for reaching out to BERA FASHION! Currently our catalogue is being updated. Please check back shortly or let me know if you have any question about an existing order.',
+      text: isBangla
+        ? `দুঃখিত, "${text.slice(0, 60)}" এর সাথে মিলে এমন কোনো প্রোডাক্ট এখন খুঁজে পাওয়া যায়নি। অন্য কোনো প্রোডাক্ট বা কালার চেক করে দেখব?`
+        : isBanglish
+          ? `Sorry, "${text.slice(0, 60)}" diye kono product khuje pawa jayni. Onno kono product ba color check kore dekhibo?`
+          : `Sorry, I couldn't find any matching item for "${text.slice(0, 60)}". Would you like me to check another item or colour?`,
       suggestedProducts: [],
       escalation: null,
     };
@@ -452,18 +656,19 @@ async function runLiveDbFallbackAgent({ userMessage }) {
       : p.inStock
         ? `${p.totalStock} pcs in stock`
         : 'Out of Stock';
-    return `• **${p.name}** — ৳${p.price} (${p.inStock ? `Total ${p.totalStock} in stock` : 'Out of Stock'}) — ${variantSummary}`;
+    return `• **${p.name}** — ৳${p.price} (${p.inStock ? `${p.totalStock} in stock` : 'Out of Stock'}) — ${variantSummary}`;
   });
 
-  const intro = isBanglaScript
-    ? 'আমাদের স্টোরের লাইভ স্টক ও ডিটেইলস নিচে দেওয়া হলো:'
-    : 'Here is our live product availability and stock breakdown:';
-  const outro = isBanglaScript
-    ? '\n\nঅর্ডার করতে নিচের প্রোডাক্ট কার্ডে ক্লিক করে Colour ও Size সিলেক্ট করে **Order now** বাটনে চাপুন।'
-    : '\n\nTo place an order, please click a product card below, choose your Colour & Size, and tap **Order now** (or **Add to bag** → Checkout).';
+  const intro = requestedColor
+    ? isBangla
+      ? `**${requestedColor}** কালারে আমাদের কাছে নিচের প্রোডাক্টটি আছে:`
+      : `Here is what we currently have in **${requestedColor}**:`
+    : isBangla
+      ? 'আপনার চাহিদা অনুযায়ী লাইভ স্টক নিচে দেওয়া হলো:'
+      : 'Here is the live stock matching your request:';
 
   return {
-    text: `${intro}\n${lines.join('\n')}${outro}`,
+    text: `${intro}\n${lines.join('\n')}`,
     suggestedProducts: products.map((p) => ({
       productId: p.productId,
       name: p.name,
