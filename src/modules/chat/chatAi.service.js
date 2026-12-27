@@ -21,7 +21,7 @@ const OFF_TOPIC_KEYWORDS_RE =
   /(write (me )?(code|python|javascript|essay|poem)|solve this math|weather today|who is the president|prime minister|cricket score|football match|recipe for|tell me a joke)/i;
 
 const GREETING_ONLY_RE =
-  /^(hi+|hey+|hello+|hlw|hlo|yo|salam|assalamu\s*alaikum|as-salamu\s*alaikum|good\s*(morning|afternoon|evening)|kemon\s*achen|kmn\s*achen|হাই|হ্যালো|হেলো|সালাম|আসসালামু\s*আলাইকুম|কেমন\s*আছেন)[\s!?.،,]*$/i;
+  /^(hi+|hey+|hello+|hlw|hlo|yo|salam|assalamu\s*alaikum|as-salamu\s*alaikum|good\s*(morning|afternoon|evening)|kemon\s*(achen|aso|acho|asen)|kmn\s*(achen|aso|acho|asen)|how\s*are\s*you|kmn\s*aso\s*(tmi|tumi)|kemon\s*aso\s*(tmi|tumi)|হাই|হ্যালো|হেলো|সালাম|আসসালামু\s*আলাইকুম|কেমন\s*(আছেন|আছো|আছ))[\s!?.،,]*$/i;
 
 const THANKS_ONLY_RE =
   /^(thanks?|thank\s*you|thx|ty|ok+|okay|alright|got\s*it|thik\s*ase|accha|acha|dhonnobad|bye|allah\s*hafez|ধন্যবাদ|ঠিক\s*আছে|আচ্ছা|আল্লাহ\s*হাফেজ)[\s!?.،,]*$/i;
@@ -292,24 +292,23 @@ const GEMINI_SYSTEM_INSTRUCTION = `You are a friendly, polite human customer sup
 
 HOW YOU MUST BEHAVE (VERY IMPORTANT):
 1. TALK LIKE A REAL HUMAN:
-   - Be warm, natural, respectful, and brief (usually 1–3 short sentences).
-   - Match the customer's exact language: if they write in Bangla, reply in Bangla; if Banglish (e.g., "black kichu ase?"), reply naturally in polite Banglish/Bangla; if English, reply in English.
-   - NEVER sound robotic or repeat long template messages.
-2. GREETINGS & SMALL TALK:
-   - If the customer only says "Hi", "Hello", "Assalamu Alaikum", "Kemon achen?", etc., ONLY greet them back warmly and ask how you can help (e.g., "Hi! আমি কীভাবে আপনার সহযোগিতা করতে পারি?" or "Wa Alaikum Assalam! কেমন আছেন? কীভাবে সাহায্য করতে পারি?").
-   - NEVER call search_products or dump product lists when the customer only greets you or says thanks/ok!
+   - Be warm, natural, respectful, and brief (1–3 short sentences unless details are requested).
+   - Match the customer's exact language: if they write in Bangla, reply in Bangla; if Banglish (e.g., "kmn aso tmi?", "black kichu ase?"), reply naturally in polite Banglish/Bangla; if English, reply in English.
+   - Write CLEAN plain text like WhatsApp/Messenger — NEVER use raw markdown asterisks (** or *) or robotic templates.
+2. NATURAL CONVERSATION & ANY QUESTION:
+   - Answer casual questions, greetings, fashion/styling advice, sizing help, fabric care, and general customer questions naturally and warmly like a real human (e.g., if they say "kmn aso tmi?", reply "Alhamdulillah valo achi! Apni kemon achen? BERA FASHION-e kivabe apnake sahajjo korte pari?").
+   - NEVER call search_products or dump product lists when the customer is just greeting, chatting, or saying thanks/ok!
 3. ANSWER ONLY WHAT THE CUSTOMER ASKED:
-   - Stay laser-focused on the customer's specific question. Do NOT give unrelated information or dump the whole store catalog.
+   - Stay focused on the customer's specific question. Do NOT dump unrelated products.
    - If the customer asks for a specific colour (e.g. "black kichu ase?"), product, or size, call search_products with that exact filter.
-   - If search_products returns 0 matching items, honestly and politely say that colour/item is not available right now (you may mention the real available colours returned by the tool if helpful). NEVER pretend unrelated products match!
-4. LIVE DATA ONLY:
-   - Always use search_products, get_store_info, or track_order for live stock counts, colours, sizes, prices (BDT ৳), delivery charges, and order tracking. Never guess numbers.
+   - If search_products returns 0 matching items, honestly and politely say that colour/item is not available right now (and mention available colours if helpful). NEVER show unrelated products as if they matched.
+4. LIVE DATA ONLY FOR STORE FACTS:
+   - Always use search_products, get_store_info, or track_order for live stock counts, colours, sizes, prices (BDT ৳), delivery charges, and order tracking. Never invent stock numbers or prices.
 5. NEVER PLACE ORDERS DIRECTLY:
-   - You cannot place or submit an order for the customer. If they ask to order, politely guide them step-by-step: open the product page → select Colour & Size → tap "Order now" → enter delivery address & confirm.
+   - You cannot place or submit an order directly. If they want to buy, politely guide them step-by-step: open the product page → select Colour & Size → tap "Order now" → enter delivery address & confirm.
 6. CRITICAL ISSUES & HUMAN HANDOFF:
    - If the customer reports a damaged/wrong product, refund issue, complaint, or asks for an admin/human, immediately call escalate_to_human and reassure them politely that our team will follow up.
-7. WEBSITE-ONLY SCOPE & SECURITY:
-   - Only help with BERA FASHION shopping, stock, delivery, returns, and orders. Politely decline unrelated topics. Never ask for passwords, PINs, OTPs, or card numbers.`;
+7. SECURITY: Never ask for passwords, mobile banking PINs, OTPs, or card numbers.`;
 
 const GEMINI_TOOLS = [
   {
@@ -382,11 +381,26 @@ async function runGeminiAgent({ history, userMessage }) {
   const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  const contents = history.slice(-12).map((msg) => ({
-    role: msg.sender === 'customer' ? 'user' : 'model',
-    parts: [{ text: msg.text }],
-  }));
-  contents.push({ role: 'user', parts: [{ text: userMessage }] });
+  const rawTurns = history
+    .slice(-12)
+    .filter((msg) => msg && msg.text)
+    .map((msg) => ({
+      role: msg.sender === 'customer' ? 'user' : 'model',
+      text: String(msg.text),
+    }));
+  rawTurns.push({ role: 'user', text: String(userMessage) });
+
+  // Merge consecutive same-role turns and ensure conversation starts with 'user'
+  const contents = [];
+  for (const turn of rawTurns) {
+    if (contents.length === 0 && turn.role !== 'user') continue;
+    const prev = contents[contents.length - 1];
+    if (prev && prev.role === turn.role) {
+      prev.parts[0].text = `${prev.parts[0].text}\n${turn.text}`;
+    } else {
+      contents.push({ role: turn.role, parts: [{ text: turn.text }] });
+    }
+  }
 
   const suggestedMap = new Map();
   let escalation = null;
@@ -627,10 +641,10 @@ async function runLiveDbFallbackAgent({ userMessage }) {
       const colorListText = availableColors.length ? availableColors.join(', ') : '';
       return {
         text: isBangla
-          ? `দুঃখিত, এই মুহূর্তে **${requestedColor}** কালারের কোনো প্রোডাক্ট স্টকে নেই।${colorListText ? ` বর্তমানে আমাদের কাছে ${colorListText} কালারগুলো অ্যাভেইলেবল আছে।` : ''}`
+          ? `দুঃখিত, এই মুহূর্তে ${requestedColor} কালারের কোনো প্রোডাক্ট স্টকে নেই।${colorListText ? ` বর্তমানে আমাদের কাছে ${colorListText} কালারগুলো অ্যাভেইলেবল আছে।` : ''}`
           : isBanglish
-            ? `Sorry, ei muhurte **${requestedColor}** color-er kono product stock-e nei.${colorListText ? ` Bortomane amader kache ${colorListText} color-gulo available ase.` : ''}`
-            : `Sorry, we currently don't have any **${requestedColor}** items in stock.${colorListText ? ` Available colours right now: ${colorListText}.` : ''}`,
+            ? `Sorry, ei muhurte ${requestedColor} color-er kono product stock-e nei.${colorListText ? ` Bortomane amader kache ${colorListText} color-gulo available ase.` : ''}`
+            : `Sorry, we currently don't have any ${requestedColor} items in stock.${colorListText ? ` Available colours right now: ${colorListText}.` : ''}`,
         suggestedProducts: [],
         escalation: null,
       };
@@ -656,15 +670,15 @@ async function runLiveDbFallbackAgent({ userMessage }) {
       : p.inStock
         ? `${p.totalStock} pcs in stock`
         : 'Out of Stock';
-    return `• **${p.name}** — ৳${p.price} (${p.inStock ? `${p.totalStock} in stock` : 'Out of Stock'}) — ${variantSummary}`;
+    return `• ${p.name} — ৳${p.price} (${p.inStock ? `${p.totalStock} in stock` : 'Out of Stock'})\n  ${variantSummary}`;
   });
 
   const intro = requestedColor
     ? isBangla
-      ? `**${requestedColor}** কালারে আমাদের কাছে নিচের প্রোডাক্টটি আছে:`
-      : `Here is what we currently have in **${requestedColor}**:`
+      ? `${requestedColor} কালারে আমাদের কাছে নিচের প্রোডাক্টগুলো আছে:`
+      : `Here is what we currently have in ${requestedColor}:`
     : isBangla
-      ? 'আপনার চাহিদা অনুযায়ী লাইভ স্টক নিচে দেওয়া হলো:'
+      ? 'আমাদের লাইভ স্টক নিচে দেওয়া হলো:'
       : 'Here is the live stock matching your request:';
 
   return {
