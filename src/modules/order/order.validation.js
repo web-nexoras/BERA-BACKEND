@@ -121,7 +121,7 @@ const changePaymentMethodSchema = z.object({
 });
 
 const ownerDeleteOrderSchema = z.object({
-  reason: z.string({ error: 'Deletion reason is required' }).trim().min(5, 'Reason must be at least 5 characters').max(500),
+  reason: z.string().trim().max(500).optional().default('Removed by admin from order history'),
 });
 
 const trackOrderQuerySchema = z

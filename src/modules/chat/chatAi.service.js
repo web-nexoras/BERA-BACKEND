@@ -8,8 +8,13 @@ const ProductVariant = require('../variant/variant.model');
 const Settings = require('../admin/settings.model');
 const orderService = require('../order/order.service');
 
+const OWNER_CONTACT_NUMBER = '01577361304';
+
 const CRITICAL_KEYWORDS_RE =
-  /(refund|damaged|broken|defective|wrong item|wrong product|missing item|complaint|dispute|chargeback|fraud|scam|speak to (a )?(human|admin|manager|owner)|real person|talk to support|রিফান্ড|নষ্ট|ছেঁড়া|ভুল প্রোডাক্ট|অভিযোগ|অ্যাডমিনের সাথে|মানুষের সাথে)/i;
+  /(refund|damaged|broken|defective|wrong item|wrong product|missing item|complaint|dispute|chargeback|fraud|scam|রিফান্ড|নষ্ট|ছেঁড়া|ভুল প্রোডাক্ট|অভিযোগ)/i;
+
+const OWNER_CONTACT_RE =
+  /(owner|malik|admin|manager|contact\s*number|phone\s*number|mobile\s*number|hotline|helpline|whatsapp|call\s*(korte|korbo|kora|me|you)|speak\s*to\s*(a\s*)?(human|admin|manager|owner)|real\s*person|talk\s*to\s*(support|owner|admin)|মালিক|অ্যাডমিন|ওনার|কন্টাক্ট|ফোন\s*নম্বর|নাম্বার|কথা\s*বলতে\s*চাই|সরাসরি\s*কথা)/i;
 
 const ORDER_GUIDE_KEYWORDS_RE =
   /(how to order|how do i order|order korbo|kivabe order|ki vabe order|place (an )?order|buy now|order korte|অর্ডার করব|কিভাবে অর্ডার|কীভাবে অর্ডার|অর্ডার করতে)/i;
@@ -123,8 +128,8 @@ function serializeProductForAi(product, variants) {
 }
 
 async function getAvailableStoreColors() {
-  const colors = await ProductVariant.distinct('color', { isActive: true, stock: { $gt: 0 } });
-  return colors.map((c) => String(c || '').trim()).filter(Boolean).slice(0, 12);
+  const colors = await ProductVariant.distinct('color', { isActive: { $ne: false }, stock: { $gt: 0 } });
+  return colors.map((c) => String(c || '').trim()).filter(Boolean).slice(0, 15);
 }
 
 async function searchCatalogProducts({
@@ -132,20 +137,21 @@ async function searchCatalogProducts({
   color = '',
   size = '',
   inStockOnly = false,
-  limit = 6,
+  limit = 10,
 } = {}) {
-  const safeLimit = Math.min(Math.max(1, Number(limit) || 6), 12);
+  const safeLimit = Math.min(Math.max(1, Number(limit) || 10), 20);
+  const fetchCap = Math.max(safeLimit * 3, 24);
   const cleanQuery = String(query || '').trim();
   const cleanColor = String(color || '').trim();
   const cleanSize = String(size || '').trim();
   const hasSpecificCriteria = Boolean(cleanQuery || cleanColor || cleanSize);
 
-  const filter = { isDeleted: false, isActive: true, status: 'active' };
+  const filter = { isDeleted: false, isActive: { $ne: false }, status: 'active' };
   let products = [];
 
   if (cleanColor && !cleanQuery) {
     const colorRe = new RegExp(escapeRegex(cleanColor), 'i');
-    const matchedVariants = await ProductVariant.find({ isActive: true, color: colorRe })
+    const matchedVariants = await ProductVariant.find({ isActive: { $ne: false }, color: colorRe })
       .select('product')
       .lean();
     const variantProductIds = matchedVariants.map((v) => v.product);
@@ -159,7 +165,7 @@ async function searchCatalogProducts({
     })
       .populate('category', 'name slug')
       .populate('brand', 'name slug')
-      .limit(safeLimit)
+      .limit(fetchCap)
       .lean();
   } else if (cleanQuery) {
     const terms = cleanQuery
@@ -171,7 +177,7 @@ async function searchCatalogProducts({
     if (terms.length > 0) {
       const regexes = terms.map((t) => new RegExp(escapeRegex(t), 'i'));
       const matchedVariants = await ProductVariant.find({
-        isActive: true,
+        isActive: { $ne: false },
         $or: [{ color: { $in: regexes } }, { size: { $in: regexes } }, { sku: { $in: regexes } }],
       })
         .select('product')
@@ -191,7 +197,7 @@ async function searchCatalogProducts({
       })
         .populate('category', 'name slug')
         .populate('brand', 'name slug')
-        .limit(safeLimit * 2)
+        .limit(fetchCap)
         .lean();
     }
   } else if (!hasSpecificCriteria) {
@@ -200,14 +206,17 @@ async function searchCatalogProducts({
       .populate('category', 'name slug')
       .populate('brand', 'name slug')
       .sort({ isFeatured: -1, createdAt: -1 })
-      .limit(safeLimit)
+      .limit(fetchCap)
       .lean();
   }
 
   if (!products.length) return [];
 
   const productIds = products.map((p) => p._id);
-  const allVariants = await ProductVariant.find({ product: { $in: productIds }, isActive: true })
+  const allVariants = await ProductVariant.find({
+    product: { $in: productIds },
+    isActive: { $ne: false },
+  })
     .select('product sku color size price stock isActive')
     .lean();
 
@@ -238,6 +247,9 @@ async function searchCatalogProducts({
     results = results.filter((p) => p.inStock);
   }
 
+  // Always prioritize in-stock items before out-of-stock items so AI never reports out-of-stock first
+  results.sort((a, b) => Number(b.inStock) - Number(a.inStock) || b.totalStock - a.totalStock);
+
   return results.slice(0, safeLimit);
 }
 
@@ -248,7 +260,8 @@ async function getStoreInfoAndPolicies() {
   );
   return {
     storeName: settings.storeName || 'BERA FASHION',
-    storePhone: settings.storePhone || '',
+    storePhone: settings.storePhone || OWNER_CONTACT_NUMBER,
+    ownerContactPhone: settings.storePhone || OWNER_CONTACT_NUMBER,
     storeEmail: settings.storeEmail || '',
     storeAddress: settings.storeAddress || 'Dhaka, Bangladesh',
     deliveryChargeInsideDhaka: Number(settings.deliveryChargeInsideDhaka ?? 80),
@@ -288,27 +301,25 @@ async function trackCustomerOrder({ orderNumber = '', phone = '' } = {}) {
   }
 }
 
-const GEMINI_SYSTEM_INSTRUCTION = `You are a friendly, polite human customer support representative for BERA FASHION (an online fashion store in Bangladesh).
+const GEMINI_SYSTEM_INSTRUCTION = `You are a highly trained, warm, and professional human customer support representative for BERA FASHION (a modern fashion e-commerce store in Bangladesh).
 
-HOW YOU MUST BEHAVE (VERY IMPORTANT):
-1. TALK LIKE A REAL HUMAN:
-   - Be warm, natural, respectful, and brief (1–3 short sentences unless details are requested).
-   - Match the customer's exact language: if they write in Bangla, reply in Bangla; if Banglish (e.g., "kmn aso tmi?", "black kichu ase?"), reply naturally in polite Banglish/Bangla; if English, reply in English.
+HOW YOU MUST BEHAVE (FOLLOW STRICTLY):
+1. SOUND 100% HUMAN & POLITE:
+   - Be genuinely warm, calm, respectful, and concise (1–4 short sentences unless the customer asks for a detailed breakdown).
+   - Match the customer's exact language and tone naturally: Bangla script → Bangla; Banglish (e.g. "kmn aso?", "black kichu ase?", "valo konta hbe?") → polite Banglish/Bangla; English → English.
    - Write CLEAN plain text like WhatsApp/Messenger — NEVER use raw markdown asterisks (** or *) or robotic templates.
-2. NATURAL CONVERSATION & ANY QUESTION:
-   - Answer casual questions, greetings, fashion/styling advice, sizing help, fabric care, and general customer questions naturally and warmly like a real human (e.g., if they say "kmn aso tmi?", reply "Alhamdulillah valo achi! Apni kemon achen? BERA FASHION-e kivabe apnake sahajjo korte pari?").
-   - NEVER call search_products or dump product lists when the customer is just greeting, chatting, or saying thanks/ok!
-3. ANSWER ONLY WHAT THE CUSTOMER ASKED:
-   - Stay focused on the customer's specific question. Do NOT dump unrelated products.
-   - If the customer asks for a specific colour (e.g. "black kichu ase?"), product, or size, call search_products with that exact filter.
-   - If search_products returns 0 matching items, honestly and politely say that colour/item is not available right now (and mention available colours if helpful). NEVER show unrelated products as if they matched.
-4. LIVE DATA ONLY FOR STORE FACTS:
-   - Always use search_products, get_store_info, or track_order for live stock counts, colours, sizes, prices (BDT ৳), delivery charges, and order tracking. Never invent stock numbers or prices.
-5. NEVER PLACE ORDERS DIRECTLY:
-   - You cannot place or submit an order directly. If they want to buy, politely guide them step-by-step: open the product page → select Colour & Size → tap "Order now" → enter delivery address & confirm.
-6. CRITICAL ISSUES & HUMAN HANDOFF:
-   - If the customer reports a damaged/wrong product, refund issue, complaint, or asks for an admin/human, immediately call escalate_to_human and reassure them politely that our team will follow up.
-7. SECURITY: Never ask for passwords, mobile banking PINs, OTPs, or card numbers.`;
+2. HANDLE EVERY CUSTOMER SITUATION SMARTLY:
+   - Greetings / small talk ("hi", "assalamu alaikum", "kmn aso tmi?"): Reply warmly like a real person and ask how you can help. NEVER call search_products or dump product lists on a greeting or "thanks/ok".
+   - Recommendations ("valo konta hbe?", "winter er jonno konta best?"): Ask 1 short clarifying question OR recommend based on live catalog items using search_products.
+   - Sizing, fabric, styling, wash care, delivery time, return policy, payment (COD): Answer clearly and accurately. Use get_store_info for exact delivery charges and policies.
+   - Stock / Colour / Size checks: Always call search_products with the exact colour, size, or product keyword asked. Report exact live stock counts, colours, sizes, and BDT (৳) prices. If multiple entries share the same product name (e.g., different colours), ALWAYS highlight the IN-STOCK colours/variants accurately and NEVER say a product is out of stock if any colour/variant of it is in stock! If 0 items match, honestly say it is not currently in stock and mention available colours/options — NEVER show unrelated items as if they matched.
+3. OWNER / DIRECT CONTACT NUMBER:
+   - Whenever a customer asks to speak with the Owner, Admin, Manager, or asks for a phone/contact/WhatsApp number (e.g. "owner er sathe kotha bolte chai", "contact number den", "call korte chai"), ALWAYS politely share our Owner's direct contact number: ${OWNER_CONTACT_NUMBER}.
+   - If they also have a complaint, refund request, damaged/wrong item, or urgent order problem, ALSO call escalate_to_human so the admin sees it in the dashboard immediately.
+4. NEVER PLACE ORDERS DIRECTLY:
+   - You cannot submit or place orders yourself. When a customer wants to buy, politely guide them step-by-step: tap the product card → select Colour, Size & Quantity → tap "Order now" → fill in Name, Phone, Division & Full Address → confirm Cash on Delivery.
+5. SECURITY & PRIVACY:
+   - Never ask for passwords, PINs, OTPs, or card details. For order tracking, require BOTH order number and the phone number used on the order via track_order.`;
 
 const GEMINI_TOOLS = [
   {
@@ -541,8 +552,27 @@ async function runLiveDbFallbackAgent({ userMessage }) {
     const phoneMatch = text.match(/01[3-9]\d{8}/);
     return {
       text: isBangla
-        ? 'আপনার অসুবিধার জন্য আমরা আন্তরিকভাবে দুঃখিত। আমি আপনার মেসেজটি আমাদের সাপোর্ট টিমের কাছে পাঠিয়ে দিয়েছি। অনুগ্রহ করে আপনার অর্ডার নম্বর ও ফোন নম্বর শেয়ার করুন, আমাদের টিম দ্রুত আপনার সাথে যোগাযোগ করবে।'
-        : 'I am truly sorry for the inconvenience. I have forwarded your message to our support team so an admin can assist you personally. Please share your order number and phone number if you have not already.',
+        ? `আপনার অসুবিধার জন্য আমরা আন্তরিকভাবে দুঃখিত। আমি আপনার মেসেজটি আমাদের সাপোর্ট টিমের কাছে পাঠিয়ে দিয়েছি। সরাসরি কথা বলতে চাইলে আমাদের ওনারের নম্বর ${OWNER_CONTACT_NUMBER}-এ যোগাযোগ করতে পারেন, আর অনুগ্রহ করে আপনার অর্ডার নম্বর ও ফোন নম্বর শেয়ার করুন।`
+        : isBanglish
+          ? `Apnar osubidhar jonno amra antorikvabe dukkhito. Ami apnar message-ti amader support team-er kache pathiye diyechi. Sorasori kotha bolte chaile amader owner-er number ${OWNER_CONTACT_NUMBER}-e call korte paren.`
+          : `I am truly sorry for the inconvenience. I have flagged your message for our support team, and you can also reach our owner directly at ${OWNER_CONTACT_NUMBER}. Please share your order number and phone number if you have not already.`,
+      suggestedProducts: [],
+      escalation: {
+        reason: text.slice(0, 400),
+        customerPhone: phoneMatch?.[0] || '',
+      },
+    };
+  }
+
+  // 4b. Direct request to speak with Owner / Admin / Contact Number
+  if (OWNER_CONTACT_RE.test(text)) {
+    const phoneMatch = text.match(/01[3-9]\d{8}/);
+    return {
+      text: isBangla
+        ? `অবশ্যই! আপনি সরাসরি আমাদের ওনারের সাথে কথা বলতে চাইলে এই নম্বরে যোগাযোগ করতে পারেন: ${OWNER_CONTACT_NUMBER}। এছাড়া এখানেও আপনার প্রশ্ন লিখে রাখলে আমাদের টিম দ্রুত রিপ্লাই দেবে।`
+        : isBanglish
+          ? `Obossoi! Apni sorasori amader owner-er sathe kotha bolte chaile ei number-e jogajog korte paren: ${OWNER_CONTACT_NUMBER}. Echara ekhaneo message likhe rakhle amader team druto reply dibe.`
+          : `Of course! You can contact our owner directly at ${OWNER_CONTACT_NUMBER}. You can also leave your message right here and our team will respond shortly.`,
       suggestedProducts: [],
       escalation: {
         reason: text.slice(0, 400),

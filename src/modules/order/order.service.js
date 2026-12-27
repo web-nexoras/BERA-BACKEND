@@ -591,48 +591,36 @@ async function archiveOrder(orderId, adminId, archive = true) {
   return updated;
 }
 
-async function ownerPermanentDeleteOrder(orderId, ownerId, reason, reqMeta = {}) {
-  const cleanReason = String(reason || '').trim();
-  if (cleanReason.length < 5) {
-    throw new AppError('A deletion reason of at least 5 characters is required.', StatusCodes.BAD_REQUEST);
-  }
+async function ownerPermanentDeleteOrder(orderId, ownerId, reason = '', reqMeta = {}) {
+  const cleanReason = String(reason || '').trim() || 'Removed by admin from order history';
+  const now = new Date();
 
-  const session = await mongoose.startSession();
-  let deletedSnapshot;
-  try {
-    session.startTransaction();
-    const order = await Order.findOne({ _id: orderId, softDeleted: { $ne: true } }).session(session);
-    if (!order) throw new AppError('Order not found.', StatusCodes.NOT_FOUND);
-    if (isPermanentDeleteBlocked(order)) {
-      throw new AppError(
-        'Paid, collected, shipped, or delivered orders can never be deleted.',
-        StatusCodes.FORBIDDEN,
-      );
-    }
+  const order = await Order.findOneAndUpdate(
+    { _id: orderId, softDeleted: { $ne: true } },
+    {
+      $set: {
+        softDeleted: true,
+        isSeen: true,
+        seenAt: now,
+        seenBy: ownerId,
+      },
+    },
+    { returnDocument: 'after' },
+  ).lean();
 
-    await releaseOrderStockIdempotent(order, session, 'Stock released before permanent order delete');
-    deletedSnapshot = {
-      orderNumber: order.orderNumber,
-      orderStatus: order.orderStatus,
-      paymentStatus: order.paymentStatus,
-      total: order.pricing?.total,
-    };
+  if (!order) throw new AppError('Order not found.', StatusCodes.NOT_FOUND);
 
-    await PaymentAttempt.deleteMany({ order: order._id }, { session });
-    await Payment.deleteMany({ order: order._id }, { session });
-    await Order.deleteOne({ _id: order._id }, { session });
-    await session.commitTransaction();
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
-  }
+  const deletedSnapshot = {
+    orderNumber: order.orderNumber,
+    orderStatus: order.orderStatus,
+    paymentStatus: order.paymentStatus,
+    total: order.pricing?.total,
+  };
 
   await recordAuditLog({
     actor: ownerId,
     actorRole: 'admin',
-    action: 'order.owner_permanently_deleted',
+    action: 'order.admin_soft_deleted',
     targetType: 'Order',
     targetId: String(orderId),
     ip: reqMeta.ip || '',
@@ -641,7 +629,7 @@ async function ownerPermanentDeleteOrder(orderId, ownerId, reason, reqMeta = {})
     note: cleanReason,
   });
 
-  return { deleted: true, orderId, ...deletedSnapshot };
+  return { deleted: true, softDeleted: true, orderId, ...deletedSnapshot };
 }
 
 async function getAdminOrders(query = {}) {

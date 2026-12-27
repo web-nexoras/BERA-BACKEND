@@ -78,6 +78,7 @@ const settingsSchema = new mongoose.Schema(
     codRequireAdvanceShipping: { type: Boolean, default: false },
 
     newOrderSoundEnabled: { type: Boolean, default: true },
+    bannersInitialized: { type: Boolean, default: false },
     maintenanceMode: { type: Boolean, default: false },
   },
   {

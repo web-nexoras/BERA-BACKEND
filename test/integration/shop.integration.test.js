@@ -1759,3 +1759,53 @@ test('Admin Banner Management supports image upload, public listing, update/repl
     cloudinary.uploader.destroy = prevDestroy;
   }
 });
+
+
+test('Admin can soft-delete any order without restriction while preserving it in MongoDB, and AI chat shares owner contact 01577361304', async () => {
+  const admin = await makeUser('admin');
+  const customer = await makeUser('customer');
+  const { product, variant } = await makeCatalog({ price: 500, stock: 5 });
+
+  // Place a COD order and mark it confirmed (previously blocked from admin delete)
+  await putCart({ user: customer, product, variant, quantity: 1 });
+  const placed = await checkoutAs(customer, 'cod');
+  assert.equal(placed.status, 201);
+  const orderId = placed.body.data.order._id;
+
+  const confirmRes = await request(app)
+    .put(`/api/v1/orders/admin/${orderId}/status`)
+    .set('Authorization', bearer(admin))
+    .send({ status: 'confirmed' });
+  assert.equal(confirmRes.status, 200);
+
+  // Admin deletes order with no mandatory reason -> softDeleted in DB, hidden from admin list
+  const delRes = await request(app)
+    .delete(`/api/v1/orders/admin/${orderId}`)
+    .set('Authorization', bearer(admin))
+    .send({});
+  assert.equal(delRes.status, 200, JSON.stringify(delRes.body));
+  assert.equal(delRes.body.data.softDeleted, true);
+
+  const inDb = await Order.findById(orderId).lean();
+  assert.ok(inDb, 'Order record must remain preserved in MongoDB');
+  assert.equal(inDb.softDeleted, true);
+
+  const adminList = await request(app)
+    .get('/api/v1/orders/admin/all')
+    .set('Authorization', bearer(admin));
+  assert.equal(adminList.status, 200);
+  const listItems = Array.isArray(adminList.body.data)
+    ? adminList.body.data
+    : adminList.body.data?.orders || [];
+  assert.equal(
+    listItems.some((o) => String(o._id) === String(orderId)),
+    false,
+  );
+
+  // Customer asks to speak with owner -> AI shares 01577361304
+  const ownerChat = await request(app)
+    .post('/api/v1/chat/message')
+    .send({ visitorId: 'visitor-owner-contact-01', message: 'owner er sathe kotha bolte chai' });
+  assert.equal(ownerChat.status, 201, JSON.stringify(ownerChat.body));
+  assert.match(ownerChat.body.data.replyMessage.text, /01577361304/);
+});

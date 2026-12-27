@@ -100,7 +100,7 @@ router.patch(
 router.delete(
   '/admin/:orderId',
   authenticate,
-  canPermanentlyDeleteOrders,
+  isAdmin,
   validateParams(orderIdParamSchema),
   validateBody(ownerDeleteOrderSchema),
   orderController.ownerDeleteOrder,

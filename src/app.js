@@ -40,7 +40,14 @@ app.use(
     origin: true,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Session-Id', 'X-Frontend-Origin'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Session-Id',
+      'X-Frontend-Origin',
+      'X-Visitor-Id',
+      'Idempotency-Key',
+    ],
     exposedHeaders: ['X-Session-Id'],
   }),
 );
@@ -53,8 +60,39 @@ if (env.NODE_ENV !== 'test') {
   app.use(morgan('combined', { stream: { write: (msg) => logger.http(msg.trim()) } }));
 }
 
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+
+// Protect against NoSQL operator injection ($gt, $ne, $where) and prototype pollution.
+function sanitizeObjectInPlace(target) {
+  if (!target || typeof target !== 'object') return;
+  if (Array.isArray(target)) {
+    for (let i = 0; i < target.length; i += 1) {
+      sanitizeObjectInPlace(target[i]);
+    }
+    return;
+  }
+  for (const key of Object.keys(target)) {
+    if (
+      key.startsWith('$') ||
+      key.includes('.') ||
+      key === '__proto__' ||
+      key === 'constructor' ||
+      key === 'prototype'
+    ) {
+      delete target[key];
+      continue;
+    }
+    sanitizeObjectInPlace(target[key]);
+  }
+}
+
+app.use((req, _res, next) => {
+  sanitizeObjectInPlace(req.body);
+  sanitizeObjectInPlace(req.query);
+  sanitizeObjectInPlace(req.params);
+  next();
+});
 
 const generalLimiter = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
@@ -104,7 +142,7 @@ app.use('/api/v1/auth/verify-otp', verificationLimiter);
 app.use('/api/v1/auth/resend-verification', verificationLimiter);
 app.use('/api/v1/orders/track', orderTrackingLimiter);
 
-if (env.SWAGGER_ENABLED) {
+if (env.SWAGGER_ENABLED && env.NODE_ENV !== 'production') {
   const { swaggerSpec, swaggerUi, swaggerUiOptions } = require('./docs/swagger');
   app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, swaggerUiOptions));
   logger.info(`Swagger UI available at ${env.APP_URL}/api-docs`);
