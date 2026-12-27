@@ -146,9 +146,18 @@ async function getDashboardStats() {
   return stats;
 }
 
-async function getMonthlySalesData(year = getDhakaYear()) {
-  const start = new Date(Date.UTC(year, 0, 1) - 6 * 60 * 60 * 1000);
-  const end = new Date(Date.UTC(year + 1, 0, 1) - 6 * 60 * 60 * 1000);
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+async function getMonthlySalesData(year) {
+  // Store launched in Dec 2026 — show 12 months starting from Dec 2026 forward
+  // (or from Jan of the requested year if an explicit future year > 2026 is passed).
+  const currentYear = getDhakaYear();
+  const useLaunchWindow = !year || Number(year) <= 2026;
+  const startYear = useLaunchWindow ? 2026 : Number(year) || currentYear;
+  const startMonthIndex = useLaunchWindow ? 11 : 0; // 11 = December (0-based)
+
+  const start = new Date(Date.UTC(startYear, startMonthIndex, 1) - 6 * 60 * 60 * 1000);
+  const end = new Date(Date.UTC(startYear, startMonthIndex + 12, 1) - 6 * 60 * 60 * 1000);
 
   const orders = await Order.find({
     ...VALID_SALES_FILTER,
@@ -182,18 +191,29 @@ async function getMonthlySalesData(year = getDhakaYear()) {
   const variantCostMap = new Map(variantCosts.map((v) => [String(v._id), Number(v.costPrice)]));
   const productCostMap = new Map(productCosts.map((p) => [String(p._id), Number(p.costPrice)]));
 
-  const months = Array.from({ length: 12 }, (_, i) => ({
-    month: i + 1,
-    revenue: 0,
-    profit: 0,
-    orders: 0,
-  }));
+  const bucketByKey = new Map();
+  const months = Array.from({ length: 12 }, (_, offset) => {
+    const d = new Date(Date.UTC(startYear, startMonthIndex + offset, 1));
+    const y = d.getUTCFullYear();
+    const mIdx = d.getUTCMonth();
+    const key = `${y}-${mIdx}`;
+    const entry = {
+      month: `${SHORT_MONTHS[mIdx]} '${String(y).slice(-2)}`,
+      monthNumber: mIdx + 1,
+      year: y,
+      revenue: 0,
+      profit: 0,
+      orders: 0,
+    };
+    bucketByKey.set(key, entry);
+    return entry;
+  });
 
   for (const order of orders) {
-    // Convert UTC date to Asia/Dhaka (UTC+6) month index
+    // Convert UTC date to Asia/Dhaka (UTC+6) year & month
     const dhakaDate = new Date(new Date(order.createdAt).getTime() + 6 * 60 * 60 * 1000);
-    const monthIdx = dhakaDate.getUTCMonth();
-    const bucket = months[monthIdx];
+    const key = `${dhakaDate.getUTCFullYear()}-${dhakaDate.getUTCMonth()}`;
+    const bucket = bucketByKey.get(key);
     if (!bucket) continue;
 
     const orderTotal = Number(order.pricing?.total || 0);
