@@ -9,9 +9,13 @@ const Settings = require('../admin/settings.model');
 const orderService = require('../order/order.service');
 
 const OWNER_CONTACT_NUMBER = '01577361304';
+const ADVANCE_PAYMENT_NUMBER = '01894277518';
 
 const CRITICAL_KEYWORDS_RE =
   /(refund|damaged|broken|defective|wrong item|wrong product|missing item|complaint|dispute|chargeback|fraud|scam|রিফান্ড|নষ্ট|ছেঁড়া|ভুল প্রোডাক্ট|অভিযোগ)/i;
+
+const ADVANCE_PAYMENT_RE =
+  /(bkash|b-kash|bks|nagad|nagod|rocket|racket|advance\s*pay|prepay|pre-pay|age\s*pay|age\s*payment|send\s*money|payment\s*number|বিকাশ|নগদ|রকেট|অ্যাডভান্স\s*পেমেন্ট|আগে\s*পেমেন্ট)/i;
 
 const OWNER_CONTACT_RE =
   /(owner|malik|admin|manager|contact\s*number|phone\s*number|mobile\s*number|hotline|helpline|whatsapp|call\s*(korte|korbo|kora|me|you)|speak\s*to\s*(a\s*)?(human|admin|manager|owner)|real\s*person|talk\s*to\s*(support|owner|admin)|মালিক|অ্যাডমিন|ওনার|কন্টাক্ট|ফোন\s*নম্বর|নাম্বার|কথা\s*বলতে\s*চাই|সরাসরি\s*কথা)/i;
@@ -262,6 +266,8 @@ async function getStoreInfoAndPolicies() {
     storeName: settings.storeName || 'BERA FASHION',
     storePhone: settings.storePhone || OWNER_CONTACT_NUMBER,
     ownerContactPhone: settings.storePhone || OWNER_CONTACT_NUMBER,
+    advancePaymentNumber: ADVANCE_PAYMENT_NUMBER,
+    advancePaymentMethods: ['bKash', 'Nagad', 'Rocket'],
     storeEmail: settings.storeEmail || '',
     storeAddress: settings.storeAddress || 'Dhaka, Bangladesh',
     deliveryChargeInsideDhaka: Number(settings.deliveryChargeInsideDhaka ?? 80),
@@ -313,7 +319,8 @@ HOW YOU MUST BEHAVE (FOLLOW STRICTLY):
    - Recommendations ("valo konta hbe?", "winter er jonno konta best?"): Ask 1 short clarifying question OR recommend based on live catalog items using search_products.
    - Sizing, fabric, styling, wash care, delivery time, return policy, payment (COD): Answer clearly and accurately. Use get_store_info for exact delivery charges and policies.
    - Stock / Colour / Size checks: Always call search_products with the exact colour, size, or product keyword asked. Report exact live stock counts, colours, sizes, and BDT (৳) prices. If multiple entries share the same product name (e.g., different colours), ALWAYS highlight the IN-STOCK colours/variants accurately and NEVER say a product is out of stock if any colour/variant of it is in stock! If 0 items match, honestly say it is not currently in stock and mention available colours/options — NEVER show unrelated items as if they matched.
-3. OWNER / DIRECT CONTACT NUMBER:
+3. ADVANCE PAYMENT (bKash / Nagad / Rocket) & OWNER CONTACT:
+   - Whenever a customer wants to pay in advance or asks for bKash, Nagad, or Rocket number (e.g. "age payment korte chai", "bkash number", "nagad", "rocket"), ALWAYS politely provide our official bKash, Nagad & Rocket number: ${ADVANCE_PAYMENT_NUMBER} (account is active on all three: bKash, Nagad, and Rocket). Ask them to share their Transaction ID (TrxID) and order number after sending, and remind them never to share their PIN or OTP.
    - Whenever a customer asks to speak with the Owner, Admin, Manager, or asks for a phone/contact/WhatsApp number (e.g. "owner er sathe kotha bolte chai", "contact number den", "call korte chai"), ALWAYS politely share our Owner's direct contact number: ${OWNER_CONTACT_NUMBER}.
    - If they also have a complaint, refund request, damaged/wrong item, or urgent order problem, ALSO call escalate_to_human so the admin sees it in the dashboard immediately.
 4. NEVER PLACE ORDERS DIRECTLY:
@@ -578,6 +585,19 @@ async function runLiveDbFallbackAgent({ userMessage }) {
         reason: text.slice(0, 400),
         customerPhone: phoneMatch?.[0] || '',
       },
+    };
+  }
+
+  // 4c. Advance payment inquiry (bKash / Nagad / Rocket)
+  if (ADVANCE_PAYMENT_RE.test(text)) {
+    return {
+      text: isBangla
+        ? `আপনি আগে পেমেন্ট করতে চাইলে আমাদের অফিসিয়াল বিকাশ (bKash), নগদ (Nagad) ও রকেট (Rocket) নম্বরে পাঠাতে পারেন: ${ADVANCE_PAYMENT_NUMBER} (এই নম্বরেই ৩টি অ্যাকাউন্ট খোলা আছে)। পেমেন্ট করার পর আপনার Order Number ও Transaction ID (TrxID) আমাদের জানিয়ে দেবেন। নিরাপত্তার জন্য কখনো কারো সাথে আপনার PIN বা OTP শেয়ার করবেন না।`
+        : isBanglish
+          ? `Apni age payment korte chaile amader official bKash, Nagad & Rocket number-e send korte paren: ${ADVANCE_PAYMENT_NUMBER} (ei number-ei bKash, Nagad & Rocket account kora ase). Payment korar por apnar Order Number ar Transaction ID (TrxID) amader janiye diben. Nirapottar jonno kokhono karo sathe PIN ba OTP share korben na.`
+          : `If you'd like to pay in advance, you can send via bKash, Nagad, or Rocket to our official number: ${ADVANCE_PAYMENT_NUMBER} (active on all three). After sending, please share your Order Number and Transaction ID (TrxID) with us. For your safety, never share your PIN or OTP with anyone.`,
+      suggestedProducts: [],
+      escalation: null,
     };
   }
 

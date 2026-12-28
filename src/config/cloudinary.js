@@ -5,6 +5,7 @@ const env = require('./env');
 const logger = require('../utils/logger');
 const AppError = require('../utils/AppError');
 const { StatusCodes } = require('http-status-codes');
+const { optimizeImageBuffer } = require('../utils/uploadMiddleware');
 
 cloudinary.config({
   cloud_name: env.CLOUDINARY_CLOUD_NAME,
@@ -13,9 +14,14 @@ cloudinary.config({
   secure: true,
 });
 
-// Upload image.
+// Upload image (automatically compresses MB images down to lightweight WebP KB before upload).
 async function uploadImage(buffer, folder, publicId) {
   try {
+    const folderStr = String(folder || '').toLowerCase();
+    const maxWidth = folderStr.includes('banner') ? 1600 : folderStr.includes('avatar') ? 512 : 1200;
+    const quality = folderStr.includes('banner') ? 80 : 78;
+    const optimizedBuffer = await optimizeImageBuffer(buffer, { maxWidth, quality });
+
     const options = {
       folder,
       resource_type: 'image',
@@ -30,10 +36,13 @@ async function uploadImage(buffer, folder, publicId) {
         resolve(response);
       });
 
-      stream.end(buffer);
+      stream.end(optimizedBuffer);
     });
 
-    logger.info('Image uploaded to Cloudinary', { publicId: result.public_id });
+    logger.info('Image uploaded to Cloudinary', {
+      publicId: result.public_id,
+      uploadedKB: Math.round(optimizedBuffer.length / 1024),
+    });
 
     return {
       url: result.secure_url,

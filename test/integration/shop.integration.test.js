@@ -1808,4 +1808,23 @@ test('Admin can soft-delete any order without restriction while preserving it in
     .send({ visitorId: 'visitor-owner-contact-01', message: 'owner er sathe kotha bolte chai' });
   assert.equal(ownerChat.status, 201, JSON.stringify(ownerChat.body));
   assert.match(ownerChat.body.data.replyMessage.text, /01577361304/);
+
+  // Customer asks for advance payment (bKash/Nagad/Rocket) -> AI shares 01894277518
+  const payChat = await request(app)
+    .post('/api/v1/chat/message')
+    .send({ visitorId: 'visitor-owner-contact-01', message: 'age payment korte chai, bkash nagad number den' });
+  assert.equal(payChat.status, 201, JSON.stringify(payChat.body));
+  assert.match(payChat.body.data.replyMessage.text, /01894277518/);
+
+  // Cloudinary upload middleware compresses large PNG into lightweight WebP KB
+  const sharp = require('sharp');
+  const { optimizeImageBuffer } = require('../../src/utils/uploadMiddleware');
+  const rawLargePng = await sharp({
+    create: { width: 2400, height: 1600, channels: 3, background: { r: 128, g: 24, b: 48 } },
+  })
+    .png({ compressionLevel: 0 })
+    .toBuffer();
+  assert.ok(rawLargePng.length > 500 * 1024, 'Raw uncompressed PNG should be > 500 KB');
+  const compressed = await optimizeImageBuffer(rawLargePng, { maxWidth: 1200, quality: 78 });
+  assert.ok(compressed.length < 100 * 1024, `Expected compressed WebP < 100 KB, got ${compressed.length} bytes`);
 });
